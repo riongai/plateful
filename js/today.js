@@ -52,7 +52,7 @@
     const el = $('td-next');
     const b = P.program.block;
     if (!b) {
-      setH(el, '<h2>No program on this phone yet</h2><p class="td-nm">' + (P.store.status().state === 'local' ? 'Connect to the data repo in Settings and it loads from there.' : 'It loads from the data repo once there is signal. Your status is in the header.') + '</p>');
+      setH(el, P.noProgram('td-nm'));
       $('td-short').hidden = true;
       return;
     }

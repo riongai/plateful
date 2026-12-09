@@ -34,6 +34,7 @@
   let started = false;
   let firstPullDone = false;
   let pullSettled = false; // the first pull has answered (or failed)
+  let saving = 0; // puts still being written to the phone
   let st = { state: 'loading', pending: 0, lastSync: 0, error: '' };
   let fault = null; // {kind:'offline'|'auth'|'error'|'rate', msg}
   let retryTimer = null;
@@ -140,7 +141,9 @@
     else if (fault) state = 'error';
     else state = pending ? 'pending' : 'synced';
     const error = idbError ? 'This phone could not save: ' + (idbError.name || 'storage error') : fault ? fault.msg : '';
-    const next = { state: state, pending: pending, lastSync: st.lastSync, error: error, phoneError: !!idbError };
+    /* fresh: nothing on this phone yet and the first pull is still out: "Checking for your data…", not "no program" */
+    const fresh = !!driver && !pullSettled && !fault && mirror.size === 0;
+    const next = { state: state, pending: pending, lastSync: st.lastSync, error: error, phoneError: !!idbError, saving: saving, fresh: fresh };
     if (!same(next, st)) {
       st = next;
       statusFns.slice().forEach((f) => { try { f(Object.assign({}, st)); } catch (e) { console.error(e); } });
@@ -357,11 +360,16 @@
     r.dirty = true;
     ep[path] = (ep[path] || 0) + 1;
     if (unsaved.size > (unsaved.has(path) ? 1 : 0)) retryUnsaved(); // other files the phone refused earlier
+    saving++;
     recompute();
     return persist(r).then(() => {
+      saving--;
+      recompute();
       emit([path]);
       if (driver) schedulePush(path);
     }, (e) => {
+      saving--;
+      recompute();
       emit([path]);
       /* not on the phone, but still in memory and dirty: push it as usual, so it is at least in the repo */
       if (driver) schedulePush(path);

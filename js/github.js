@@ -7,6 +7,11 @@
   const API = 'https://api.github.com';
   const DEFAULTS = { owner: 'riongai', repo: 'plateful-data', branch: 'main', token: '' };
   let rate = { remaining: null, reset: 0 };
+  /* A request that hangs (weak gym signal) is cut off so the store's queue moves on; it then counts as offline
+     (status 0) and is retried. A PUT that actually landed before the cut-off is safe: the retry carries the old
+     sha, GitHub answers 409, the store pulls, merges (same content) and carries on. */
+  const TIMEOUT = 20000;
+  const TIMEOUT_TREE = 30000;
 
   function cfg(over) { return Object.assign({}, DEFAULTS, P.pref('gh', {}) || {}, over || {}); }
   const seg = (s) => encodeURIComponent(String(s));
@@ -40,7 +45,21 @@
     c = c || cfg();
     if (!c.token) throw err(401, 'no token saved');
     const headers = { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + c.token, 'X-GitHub-Api-Version': '2022-11-28' };
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
     const init = { method: method, headers: headers, cache: 'no-store' };
+    if (ctl) init.signal = ctl.signal;
+    let timedOut = false;
+    const timer = ctl ? setTimeout(() => { timedOut = true; ctl.abort(); }, (opts && opts.timeout) || TIMEOUT) : null;
+    try {
+      return await send(method, url, init, headers, body, opts);
+    } catch (e) {
+      if (timedOut) throw err(0, 'timed out');
+      throw e;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  async function send(method, url, init, headers, body, opts) {
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       headers['Content-Type'] = 'application/json';
@@ -65,7 +84,7 @@
 
   async function pull(known) {
     const c = cfg();
-    const tree = await call('GET', repoUrl(c) + '/git/trees/' + seg(c.branch) + '?recursive=1', undefined, c, { allow: [409] });
+    const tree = await call('GET', repoUrl(c) + '/git/trees/' + seg(c.branch) + '?recursive=1', undefined, c, { allow: [409], timeout: TIMEOUT_TREE });
     const files = {};
     const deleted = [];
     if (tree && tree.__status === 409) { // empty repo

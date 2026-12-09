@@ -9,6 +9,8 @@
      failNext(status)  the next request (pull, push or remove) fails with that status (0 = network)
      setOffline(b)     every request fails as a network error while true
      setLatency(ms)    delay per request (default 60)
+     setTimeoutMs(ms)  like github.js, a request slower than this (default 20000) fails as a network error
+                       ('timed out'); a push or remove still lands on the remote afterwards, like a real one can
      edit(path, data)  another device changes the remote file (data null = deletes it)
      release()         with __TEST__.hold, the first pull waits for this */
 (function () {
@@ -41,6 +43,7 @@
   const writes = [];
   let failCode = null;
   let latency = 60;
+  let limit = 20000;
   let held = !!T.hold;
   let releaseFn = null;
   const heldP = held ? new Promise((r) => { releaseFn = r; }) : null;
@@ -48,6 +51,19 @@
 
   function err(status) { const e = new Error('mock-git ' + status); e.status = status; e.safeMsg = 'mock ' + status; return e; }
   const wait = () => new Promise((r) => setTimeout(r, latency));
+  /* run op; if it takes longer than the limit the caller gets a timeout but op carries on (and may land) */
+  function timed(op, entryOf) {
+    const p = op();
+    if (latency <= limit) return p;
+    return new Promise((resolve, reject) => {
+      const t = setTimeout(() => {
+        const e = err(0); e.safeMsg = 'timed out';
+        const en = entryOf && entryOf(); if (en) en.timedOut = true;
+        reject(e);
+      }, limit);
+      p.then((v) => { clearTimeout(t); resolve(v); }, (e) => { clearTimeout(t); reject(e); });
+    });
+  }
   function gate() {
     if (offline) throw err(0);
     if (failCode !== null) { const s = failCode; failCode = null; throw err(s); }
@@ -55,7 +71,10 @@
 
   const driver = {
     name: 'memory',
-    async pull(known) {
+    pull(known) { return timed(() => this._pull(known)); },
+    push(path, data, sha, msg) { const box = {}; return timed(() => this._push(path, data, sha, msg, box), () => box.entry); },
+    remove(path, sha, msg) { const box = {}; return timed(() => this._remove(path, sha, msg, box), () => box.entry); },
+    async _pull(known) {
       if (held) await heldP;
       await wait();
       gate();
@@ -65,9 +84,10 @@
       const deleted = Object.keys(known || {}).filter((p) => !remote.has(p));
       return { files: files, deleted: deleted };
     },
-    async push(path, data, sha, msg) {
-      await wait();
+    async _push(path, data, sha, msg, box) {
       const entry = { kind: 'put', path: path, msg: msg, sha: sha, data: clone(data), at: Date.now() };
+      box.entry = entry;
+      await wait();
       try {
         gate();
         const cur = remote.get(path);
@@ -81,9 +101,10 @@
       save();
       return s;
     },
-    async remove(path, sha, msg) {
-      await wait();
+    async _remove(path, sha, msg, box) {
       const entry = { kind: 'remove', path: path, msg: msg, sha: sha, at: Date.now() };
+      box.entry = entry;
+      await wait();
       try {
         gate();
         const cur = remote.get(path);
@@ -103,6 +124,7 @@
     failNext: (status) => { failCode = status; },
     setOffline: (b) => { offline = !!b; save(); if (!offline) window.dispatchEvent(new Event('online')); },
     setLatency: (ms) => { latency = ms; },
+    setTimeoutMs: (ms) => { limit = ms; },
     edit: (path, data) => { if (data === null) remote.delete(path); else remote.set(path, { sha: newSha(data), data: clone(data) }); save(); },
     release: () => { if (held) { held = false; releaseFn(); } },
     isHeld: () => held,

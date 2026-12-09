@@ -68,8 +68,7 @@
     el.innerHTML = h;
   }
   function empty() {
-    const st = P.store.status().state;
-    return '<div class="band"><div class="in"><h2>No program on this phone yet</h2><p class="sub">' + (st === 'loading' ? 'Loading…' : st === 'local' ? 'Connect to the data repo in Settings and it loads from there.' : 'It loads from the data repo once there is signal.') + '</p></div></div>';
+    return '<div class="band"><div class="in">' + P.noProgram('sub') + '</div></div>';
   }
 
   /* ================= Coach ================= */

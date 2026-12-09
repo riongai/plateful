@@ -216,18 +216,18 @@
     /* App: the shortcut only holds if that file is really on the phone. If IndexedDB refused it, the mirror (and so
        notes[k]) already shows what was typed, but nothing is saved: write it again. */
     const onPhone = !db.isSaved || db.isSaved(k, d.b);
-    if (onPhone && (c ? norm(c) === norm(d) : empty)) { delete pend[k]; delete failed[k]; setStat(k, c ? 'Saved on phone' : ''); return; }
+    if (onPhone && (c ? norm(c) === norm(d) : empty)) { const was = failed[k]; delete pend[k]; delete failed[k]; setStat(k, c ? 'Saved on phone' : was ? 'Cleared' : ''); return; }
     busy[k] = true; if (!failed[k]) setStat(k, 'Saving…');
     const x = eff(exOf(m), d.v, d.name), ref = db.doc('notes/' + k, d.b);
     (empty ? ref.delete() : ref.set({ wk: m.wk, sid: m.sid, n: m.n, name: d.v === 'x' ? d.name : x.name, v: d.v, alt: d.v !== 'main', u: d.u, sets: d.sets, text: d.text, at: Date.now() }))
       .then(() => { busy[k] = false; tries[k] = 0; delete failed[k]; if (pend[k] === d) delete pend[k]; setStat(k, empty ? 'Cleared' : 'Saved on phone'); if (again[k]) { again[k] = false; flush(k); } })
       .catch((e) => {
-        busy[k] = false; const code = e && e.code; failed[k] = d.b || true;
+        busy[k] = false; const code = e && e.code; failed[k] = { b: d.b, clear: empty };
         if (code === 'invalid_argument') { ro = true; setStat(k, 'Read-only: only the page owner can log.'); refresh(); return; }
         if (code === 'quota_exceeded') { setStat(k, 'This phone\'s storage is full. What you typed is still here.'); return; }
         if (code === 'revoked' || code === 'not_granted' || code === 'capability_disabled' || code === 'capability_removed') { dbState = 'off'; setStat(k, 'Logging is unavailable right now. What you typed is still here.'); return; }
         tries[k] = (tries[k] || 0) + 1;
-        if (tries[k] > 3) { setStat(k, 'Couldn\'t save. What you typed is still here; edit it to try again.'); tries[k] = 0; return; }
+        if (tries[k] > 3) { setStat(k, 'Couldn\'t save on the phone yet. What you typed is kept here and retried automatically.'); tries[k] = 0; setTimeout(() => { if (pend[k] === d && !busy[k]) flush(k); }, 15000); return; }
         setStat(k, 'Couldn\'t save, retrying…'); setTimeout(() => flush(k), 1200 + Math.random() * 1200);
       });
   }
@@ -236,8 +236,9 @@
   const failed = {};
   function savedAgain() {
     Object.keys(failed).forEach((k) => {
-      if (busy[k] || !(db && db.isSaved && db.isSaved(k, typeof failed[k] === 'string' ? failed[k] : undefined))) return;
-      if (pend[k]) flush(k); else { delete failed[k]; setStat(k, 'Saved on phone'); }
+      const f = failed[k];
+      if (busy[k] || !(db && db.isSaved && db.isSaved(k, f.b))) return;
+      if (pend[k]) flush(k); else { delete failed[k]; setStat(k, f.clear ? 'Cleared' : 'Saved on phone'); }
     });
   }
 
@@ -305,10 +306,10 @@
   function empty() {
     if (!root) return;
     $('tr-main').hidden = true; $('tr-empty').hidden = false;
+    $('tr-empty').innerHTML = P.noProgram('sub');
     P.store.ready.then(() => {
       if (S.length) return;
-      const st = P.store.status().state;
-      $('tr-empty').innerHTML = '<h2>No program on this phone yet</h2><p class="sub">' + (st === 'local' ? 'Connect to the data repo in Settings and it loads from there.' : 'It loads from the data repo once there is signal. Your status is in the header.') + '</p>';
+      $('tr-empty').innerHTML = P.noProgram('sub');
     });
   }
 

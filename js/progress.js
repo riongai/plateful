@@ -569,7 +569,7 @@
     CH.length = 0;
     const b = blk();
     if (!b) {
-      root.innerHTML = '<div class="band"><div class="in"><h2>Progress</h2><p class="sub">' + (P.store.status().state === 'loading' ? 'Loading…' : 'No program on this phone yet. It loads from the data repo once there is signal.') + '</p></div></div>';
+      root.innerHTML = '<div class="band"><div class="in">' + P.noProgram('sub') + '</div></div>';
       return;
     }
     const notes = notesOf(b);

@@ -132,6 +132,8 @@
     if (!s) return '';
     const n = s.pending ? ' (' + s.pending + ')' : '';
     if (s.phoneError) return 'Not saved on phone · storage problem';
+    if (s.saving && s.state !== 'loading') return 'Saving…';
+    if (s.fresh) return 'Checking for your data…';
     switch (s.state) {
       case 'synced': return 'Saved on phone · ' + (s.lastSync ? 'synced ' + P.hhmm(s.lastSync) : 'synced');
       case 'pending': return 'Saved on phone · syncing' + n;
@@ -144,7 +146,21 @@
       default: return '';
     }
   };
+  /* ---- "no program" text, shared by every tab; refreshed here when the status or the program changes ---- */
+  function noProg() {
+    const s = P.store ? P.store.status() : { state: 'local' };
+    if (P.program && P.program.problem() === 'refused') return [P.program.REFUSED_TITLE, P.program.REFUSED_TEXT];
+    if (s.fresh || s.state === 'loading') return ['Checking for your data…', 'With weak signal this can take a while. Your status is in the header.'];
+    if (s.state === 'local') return ['No program on this phone yet', 'Connect to the data repo in Settings and it loads from there.'];
+    return ['No program on this phone yet', 'It loads from the data repo once there is signal. Your status is in the header.'];
+  }
+  /* cls: class of the text line under the heading */
+  P.noProgram = (cls) => { const t = noProg(); return '<div data-noprog="' + P.esc(cls || 'sub') + '"><h2>' + P.esc(t[0]) + '</h2><p class="' + P.esc(cls || 'sub') + '">' + P.esc(t[1]) + '</p></div>'; };
+  function refreshNoProg() {
+    document.querySelectorAll('[data-noprog]').forEach((el) => { el.outerHTML = P.noProgram(el.dataset.noprog); });
+  }
   function renderChip(s) {
+    refreshNoProg();
     const c = document.getElementById('chip');
     if (!c) return;
     c.textContent = P.statusText(s);

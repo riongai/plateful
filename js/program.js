@@ -5,18 +5,23 @@
   const fns = [];
   let cache = null;
   let cacheKey = '';
+  let refused = false; // the block file is on the phone but the app can't use it
+  let warned = '';
 
   function load() {
+    refused = false;
     const c = P.store.get('program/current.json');
     const id = c && typeof c.block === 'string' ? c.block : '';
     if (!id) return null;
     const b = P.store.get('program/blocks/' + id + '.json');
-    if (!b || !Array.isArray(b.sessions) || !Array.isArray(b.weeks)) return null;
+    if (!b) return null;
+    const refuse = () => { refused = true; if (warned !== id) { warned = id; console.warn('[program] block ' + id + ' has ids or a shape the app cannot use; not loaded'); } return null; };
+    if (typeof b !== 'object' || !Array.isArray(b.sessions) || !Array.isArray(b.weeks)) return refuse();
     /* ids become doc ids, file names, element ids and selectors: refuse a block whose ids could break them */
     const okIds = b.sessions.every((s) => s && /^[a-z0-9]+(-[a-z0-9]+)*$/.test(s.id) && Array.isArray(s.ex) &&
       s.ex.every((e) => e && /^[0-9a-z]+$/i.test(String(e.n)) && (!e.alts || Array.isArray(e.alts)))) &&
       b.weeks.every((w, i) => w && +w.n === i + 1);
-    if (!okIds) { console.error('[program] block ' + id + ' has ids the app cannot use; not loaded'); return null; }
+    if (!okIds) return refuse();
     if (!b.id) b.id = id;
     if (!Array.isArray(b.queue) || !b.queue.length) b.queue = b.sessions.map((s) => s.id);
     return b;
@@ -92,6 +97,10 @@
     done: done,
     shortDay: shortDay,
     onChange: onChange,
+    /* 'refused' when the block file is here but unusable; null otherwise (a missing block is just "none yet") */
+    problem: () => { block(); return refused ? 'refused' : null; },
+    REFUSED_TITLE: 'The program file couldn\'t be loaded',
+    REFUSED_TEXT: 'It has ids the app can\'t use. Your logged sets are safe. The Coach needs to fix the program file.',
     session: (sid) => { const b = block(); return b ? b.sessions.find((s) => s.id === sid) || null : null; },
   };
 })();

@@ -88,7 +88,7 @@ keeps a mirror in IndexedDB (database `plateful`, or `plateful-test` in tests) w
 | `P.store.list(prefix)` | Paths under a prefix |
 | `P.store.on(prefix, fn)` | `fn(paths)` after local puts or pulled changes under the prefix; returns unsubscribe |
 | `P.store.flush()` | Push everything dirty now (Done, `pagehide`, `visibilitychange` hidden) |
-| `P.store.status()` / `P.store.onStatus(fn)` | `{state, pending, lastSync, error, phoneError}`; state is `synced`, `pending`, `offline`, `auth` (token missing, bad or expired), `local` (no driver configured), `error`, plus `loading` ("Opening…") and `checking` (no pull has answered yet, after the 8 s fallback). `phoneError` is true while IndexedDB refuses writes |
+| `P.store.status()` / `P.store.onStatus(fn)` | `{state, pending, lastSync, error, phoneError, saving, fresh}`; state is `synced`, `pending`, `offline`, `auth` (token missing, bad or expired), `local` (no driver configured), `error`, plus `loading` ("Opening…") and `checking` (no pull has answered yet, after the 8 s fallback). `phoneError` is true while IndexedDB refuses writes; `saving` counts puts not yet on the phone (chip "Saving…"); `fresh` is true while the phone has no files and the first pull is still out (chip "Checking for your data…") |
 | `P.store.isSaved(path)` / `P.store.onSaved(fn)` | False while that path's latest content is only in memory because IndexedDB refused it; `fn(path)` when such a path finally reaches the phone. Unsaved paths are retried every 3 s, on the next put and on flush; a closed or broken connection (`onclose`, `onversionchange`, `InvalidStateError`, `UnknownError`) is reopened. A refused file is still pushed as usual |
 | `P.store.pull()`, `.sync()`, `.reconnect()` | Pull now; push then pull (Settings "Sync now"); pick the driver again after Settings change |
 
@@ -115,10 +115,13 @@ newSha`, `remove(path, sha, msg)`, and throws errors with `.status` (HTTP status
 rate limit).
 
 - `github.js`: `owner/repo/branch` and token from `P.pref('gh')`; base64 UTF-8 safe both ways; respects
-  `x-ratelimit-remaining`.
+  `x-ratelimit-remaining`. Every request is cut off after 20 s (the tree listing after 30 s) and then fails as a
+  network error (`status 0`, "timed out"), so the store treats it as offline and retries. A PUT that landed
+  before the cut-off is safe: the retry's old sha gets a 409, the store pulls, merges and carries on.
 - `memory.js` (tests): remote = `window.__SEED__` (`{path: data}`); controls on `window.__mockGit`:
   `files()`, `writes` (every push/remove in order, failed ones carry `failed`), `failNext(status)`,
-  `setOffline(bool)`, `setLatency(ms)`, `edit(path, data)` (another device changes the remote: makes a
+  `setOffline(bool)`, `setLatency(ms)`, `setTimeoutMs(ms)` (default 20000, like github.js; a push past it
+  times out for the caller but still lands, like a real one can), `edit(path, data)` (another device changes the remote: makes a
   conflict; `null` deletes), `release()` (with `__TEST__.hold`, the first pull waits for it), `pulls`, `sha(path)`.
   With `?keep=1` the remote and the offline switch survive a reload (sessionStorage), like a real server.
 
@@ -138,7 +141,10 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
   `sessions[]` = the page's `S`, `weeks[]` = `W` plus `start`, `volume[]`, `handback[]`, `morning[]`,
   `morningChanges[]`, `prose{}`, `warmups`, `queue`).
 - A block whose session ids aren't `a-z0-9-` words, whose exercise `n` isn't alphanumeric, or whose weeks aren't
-  numbered 1..n is refused (not loaded): those ids become doc ids, file names and selectors. All block text is
+  numbered 1..n is refused (not loaded): those ids become doc ids, file names and selectors.
+  `P.program.problem()` is then `'refused'` and every tab says so through `P.noProgram(cls)` (core.js), which
+  also gives "Checking for your data…" while the first pull is out on an empty phone and "No program on this
+  phone yet" when there really is none. All block text is
   escaped when shown; prose fields (`<b>`/`<i>` only) go through `P.prose`.
 - `P.program.week(date?)`: 1..weeks from the block's week `start` dates.
 - `P.program.next()`: the next session in the queue, from the log (not the device): the session with the

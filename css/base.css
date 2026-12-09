@@ -173,6 +173,8 @@ body.sheet-open{overflow:hidden}
 .gear svg{width:22px;height:22px}
 .chip:focus-visible,.gear:focus-visible,.tabbar a:focus-visible,.sheet-x:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .view{min-height:50vh}
+/* the page's barbell bar pokes ~2px past a 375px screen; on a phone that widens the layout viewport and pushes the fixed tab bar off the edge */
+#views{overflow-x:clip}
 .tabbar{position:fixed;left:0;right:0;bottom:0;z-index:30;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding-bottom:var(--safe-b);padding-left:env(safe-area-inset-left,0px);padding-right:env(safe-area-inset-right,0px)}
 .tabbar a{position:relative;display:flex;align-items:center;justify-content:center;min-height:var(--tabh);font:600 14px/1 Barlow,sans-serif;color:var(--mut);text-decoration:none;letter-spacing:.01em}
 .tabbar a[aria-current=page]{color:var(--ink)}
