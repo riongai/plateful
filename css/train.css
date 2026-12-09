@@ -1,0 +1,21 @@
+/* Train: only what the app adds to the page's session sheet (the page's own CSS is in base.css). */
+.trtop .bars{margin-top:0;padding-bottom:34px}
+.exn{display:inline;font:inherit;color:inherit;background:none;border:0;padding:8px 0;margin:-8px 0;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.exn strong{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ink) 25%,transparent);text-underline-offset:3px;text-decoration-thickness:1px}
+.exn:focus-visible{outline:3px solid var(--red);outline-offset:2px;border-radius:3px}
+.shortday{margin:0 0 16px;padding:12px 14px;border-radius:8px;border-left:4px solid var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);font-size:15px}
+.shortday b{color:var(--red);font-weight:600}
+#rows tr.dim{opacity:.5}
+#rows tr.dim:focus-within{opacity:1}
+.last .hsrc{color:var(--mut)}
+.done:disabled{opacity:.45;cursor:default}
+/* rest timer: a slim bar above the tab bar */
+.rest{position:fixed;left:0;right:0;bottom:calc(var(--tabh) + var(--safe-b));z-index:29;display:flex;align-items:center;gap:10px;min-height:var(--resth);padding:4px max(12px,env(safe-area-inset-right,0px)) 4px max(16px,env(safe-area-inset-left,0px));background:var(--band);color:#f1f1ec;border-top:2px solid var(--red)}
+.rest-l{font-size:13px;color:#a9a9a3}
+.rest-t{font:700 26px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;min-width:2.6em}
+.rest-n{flex:1;font-size:13px;color:#c9c9c3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rest button{flex:none;font:600 14px/1 Barlow,sans-serif;min-height:44px;min-width:44px;padding:6px 10px;border:0;border-radius:8px;background:#2a2a29;color:#f1f1ec;cursor:pointer}
+.rest button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.rest.over{background:var(--red);border-top-color:var(--red)}
+.rest.over .rest-l,.rest.over .rest-n{color:#fff}
+.rest.over button{background:rgba(0,0,0,.25)}

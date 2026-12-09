@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Plateful</title>
+<meta name="description" content="Training, food and the plan, on the phone.">
+<meta name="theme-color" content="#161616" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#050505" media="(prefers-color-scheme: dark)">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Plateful">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/library.css">
+<link rel="stylesheet" href="css/train.css">
+<link rel="stylesheet" href="css/today.css">
+<link rel="stylesheet" href="css/food.css">
+<link rel="stylesheet" href="css/progress.css">
+<link rel="stylesheet" href="css/plan.css">
+</head>
+<body>
+<header class="apphead">
+  <span class="brand">Plateful</span>
+  <button class="chip" id="chip" type="button" data-state="loading" aria-label="Sync status. Opens settings.">Opening…</button>
+  <button class="gear" id="gear" type="button" aria-label="Settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+</header>
+
+<main id="views">
+  <section class="view" id="view-today" hidden></section>
+  <section class="view" id="view-train" hidden></section>
+  <section class="view" id="view-food" hidden></section>
+  <section class="view" id="view-progress" hidden></section>
+  <section class="view" id="view-plan" hidden></section>
+</main>
+
+<nav class="tabbar" id="tabbar" aria-label="Tabs">
+  <a href="#/today" data-tab="today">Today</a>
+  <a href="#/train" data-tab="train">Train</a>
+  <a href="#/food" data-tab="food">Food</a>
+  <a href="#/progress" data-tab="progress">Progress</a>
+  <a href="#/plan" data-tab="plan">Plan</a>
+</nav>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="js/core.js"></script>
+<script src="data/library.js"></script>
+<script src="data/foods.js"></script>
+<script src="js/store.js"></script>
+<script src="js/github.js"></script>
+<!-- memory.js (tests) -->
+<script src="js/notes.js"></script>
+<script src="js/program.js"></script>
+<script src="js/history.js"></script>
+<script src="js/library.js"></script>
+<script src="js/today.js"></script>
+<script src="js/train.js"></script>
+<script src="js/food.js"></script>
+<script src="js/progress.js"></script>
+<script src="js/md.js"></script>
+<script src="js/plan.js"></script>
+<script src="js/settings.js"></script>
+</body>
+</html>

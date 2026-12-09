@@ -1,0 +1,709 @@
+/* Food: Macro Ledger (~/Downloads/macro-ledger-site/macro-ledger.html), ported.
+   targets(), totals(), the headline, gauges, search, pick, manual entry, log, week strip and the profile
+   settings are Macro Ledger's logic; the data lives in the data repo instead of localStorage:
+     days/YYYY-MM/YYYY-MM-DD.json  {food: [{id, name, qty, kcal, p, c, f, s, at}], drinking?, …other tabs' keys}
+     profile.json                  {sex, age, height, weight, act, goal, prot, fat, drinkKcal, drinkFat, configured}
+     foods/custom.json, foods/recent.json   {items: [...]}
+   Left out: pregnancy. Fixed: a recent chip now keeps sugar; choosing "Maintain" (0) now sticks.
+   Every write reads the file again and changes only its own keys (Today writes the same day files). */
+(function () {
+  'use strict';
+  const P = window.P;
+  const esc = P.esc;
+  const r0 = (n) => Math.round(n);
+  const r1 = (n) => Math.round(n * 10) / 10;
+  const num = (v) => +v || 0;
+  const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+  const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+  /* import: each day write is a GitHub commit and GitHub limits bursts. Writes go out 1.3 s apart so the pushes,
+     which follow each write on the store's own 4 s timer with a little jitter, stay at least 1.2 s apart. */
+  const GAP_MS = 1300;
+
+  /* Macro Ledger's neutral placeholders (DEFAULT_STATE.profile, minus pregnancy). No real person's numbers. */
+  const DEFAULTS = { sex: 'male', age: 30, weight: 75, height: 175, act: 1.40, goal: -20, prot: 2.0, fat: 0.8, drinkKcal: 200, drinkFat: 0.65 };
+  const PKEYS = Object.keys(DEFAULTS);
+
+  const LIB = (P.FOODS || []).map((f, i) => ({ id: 'L' + i, name: f[0], unit: f[1], basis: f[2], kcal: f[3], p: f[4], c: f[5], f: f[6], s: f[7], cui: f[8], g: f[9] || null }));
+  const CUISINES = P.CUISINES || [];
+  const GROUP_BREAK = ['Western', 'Drinks']; // dishes | cheat day | ingredients
+
+  /* ---------------- dates ---------------- */
+  const keyToDate = (k) => { const a = k.split('-').map(Number); return new Date(a[0], a[1] - 1, a[2]); };
+  const shiftDay = (k, n) => { const d = keyToDate(k); d.setDate(d.getDate() + n); return P.dayKey(d); };
+
+  /* ---------------- data ---------------- */
+  function dayFile(k) { const d = P.store.get(P.dayPath(k)); return isObj(d) ? d : null; }
+  function entriesOf(k) { const d = dayFile(k); return d && Array.isArray(d.food) ? d.food.filter(isObj) : []; }
+  function isDrinking(k) { const d = dayFile(k); return !!(d && d.drinking); }
+  function profileFile() { const p = P.store.get('profile.json'); return isObj(p) ? p : null; }
+  function itemsOf(path) { const f = P.store.get(path); return f && Array.isArray(f.items) ? f.items.filter(isObj) : []; }
+  /* the profile as numbers, any missing or broken field from the placeholders */
+  function normProfile(p) {
+    const o = Object.assign({}, DEFAULTS);
+    if (!isObj(p)) return o;
+    PKEYS.forEach((k) => {
+      if (k === 'sex') { if (p.sex === 'male' || p.sex === 'female') o.sex = p.sex; return; }
+      if (p[k] === null || p[k] === '' || p[k] === undefined || typeof p[k] === 'boolean') return;
+      const v = Number(p[k]);
+      if (isFinite(v)) o[k] = v;
+    });
+    return o;
+  }
+
+  /* ---------------- maths: Macro Ledger's targets(), pregnancy removed ---------------- */
+  function calc(p, drinking) {
+    drinking = !!drinking;
+    const bmr = 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'male' ? 5 : -161);
+    const tdee = bmr * p.act;
+    const goal = p.goal;
+    let kcal = tdee * (1 + goal / 100);
+    const prot = Math.round(p.prot * p.weight);
+    // Fat is the only macro worth moving for a drink: protein is load-bearing and carbohydrate fuels the session.
+    const fat = Math.round((drinking ? p.drinkFat : p.fat) * p.weight);
+    const floor = prot * 4 + fat * 9 + 40;
+    kcal = Math.max(kcal, floor);
+    // Alcohol's calories belong to no macro: held back before carbohydrate takes the remainder.
+    const reserve = drinking
+      ? Math.min(Math.max(0, Math.round(p.drinkKcal)), Math.max(0, kcal - prot * 4 - fat * 9))
+      : 0;
+    const carb = Math.max(0, Math.round((kcal - reserve - prot * 4 - fat * 9) / 4));
+    // reserve stays inside base: the day's calorie ceiling does not move, only how the macros under it split.
+    const base = Math.round((prot * 4 + fat * 9 + carb * 4 + reserve) / 5) * 5;
+    // WHO caps free sugars at 10% of energy, so the reference line moves with the calorie target.
+    const sugar = Math.round(base * 0.10 / 4);
+    return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal: base, base: base,
+      prot: prot, carb: carb, fat: fat, sugar: sugar, fibre: Math.round(base / 1000 * 14),
+      drinking: drinking, reserve: reserve };
+  }
+  /* API: null until there is a profile.json */
+  function targets(k) { const p = profileFile(); return p ? calc(normProfile(p), isDrinking(k)) : null; }
+  /* what the Food tab shows: the placeholders until there is a profile, as Macro Ledger does */
+  function shown(k) { return calc(normProfile(profileFile()), isDrinking(k)); }
+  // entries logged before sugar tracking existed have no s: treated as 0
+  function totals(k) {
+    return entriesOf(k).reduce((a, e) => ({ kcal: a.kcal + num(e.kcal), p: a.p + num(e.p), c: a.c + num(e.c), f: a.f + num(e.f), s: a.s + num(e.s), n: a.n + 1 }),
+      { kcal: 0, p: 0, c: 0, f: 0, s: 0, n: 0 });
+  }
+  function week(endKey) {
+    const end = KEY_RE.test(String(endKey || '')) ? endKey : P.dayKey();
+    const out = [];
+    for (let i = 6; i >= 0; i--) { const k = shiftDay(end, -i), t = totals(k); out.push({ key: k, kcal: t.kcal, p: t.p, n: t.n }); }
+    return out;
+  }
+
+  /* ---------------- writes ---------------- */
+  const newId = () => 'e' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  function saveFailed(e) {
+    console.error('[food] save failed', e && e.name);
+    P.toast('Couldn\'t save on this phone' + (e && e.name ? ' (' + e.name + ')' : '') + '. Try again.');
+    return false;
+  }
+  /* read the day file again, change only what fn changes, keep every other key */
+  function putDay(k, fn, msg) {
+    const d = dayFile(k) || {};
+    if (fn(d) === false) return Promise.resolve(true);
+    let p;
+    try { p = P.store.put(P.dayPath(k), d, msg); } catch (e) { return Promise.resolve(saveFailed(e)); }
+    return p.then(() => true, saveFailed);
+  }
+  function putFile(path, fn, msg) {
+    const cur = P.store.get(path);
+    const f = isObj(cur) ? cur : {};
+    if (!Array.isArray(f.items)) f.items = [];
+    fn(f);
+    let p;
+    try { p = P.store.put(path, f, msg); } catch (e) { return Promise.resolve(saveFailed(e)); }
+    return p.then(() => true, saveFailed);
+  }
+
+  /* ---------------- the tab ---------------- */
+  let root = null;
+  let day = P.dayKey();
+  let cuisine = null;
+  let picked = null;
+  const $ = (id) => document.getElementById(id);
+  /* replace a section only when it changed: the store emits on every sync, and rebuilding under a thumb loses the tap */
+  const setH = (el, html) => { if (el.__h !== html) { el.__h = html; el.innerHTML = html; } };
+
+  function allFoods() { return itemsOf('foods/custom.json').concat(LIB); }
+
+  function addEntry(e) {
+    const k = day;
+    const en = { id: newId(), name: String(e.name || 'Manual entry').slice(0, 120), qty: e.qty == null ? null : String(e.qty),
+      kcal: +e.kcal || 0, p: +e.p || 0, c: +e.c || 0, f: +e.f || 0, s: +e.s || 0, at: Date.now() };
+    if (en.s > en.c) en.s = en.c; // sugar is part of carbohydrate
+    const done = putDay(k, (d) => { d.food = Array.isArray(d.food) ? d.food : []; d.food.push(en); }, 'food ' + k);
+    putFile('foods/recent.json', (f) => {
+      f.items = [{ name: en.name, qty: en.qty, kcal: en.kcal, p: en.p, c: en.c, f: en.f, s: en.s }]
+        .concat(f.items.filter((r) => isObj(r) && !(r.name === en.name && r.qty === en.qty))).slice(0, 12);
+    }, 'food recent');
+    render();
+    return done;
+  }
+  function removeEntry(id, idx) {
+    const k = day;
+    putDay(k, (d) => {
+      if (!Array.isArray(d.food)) return false;
+      const i = id ? d.food.findIndex((x) => isObj(x) && String(x.id) === id) : idx;
+      if (i < 0 || i >= d.food.length) return false;
+      d.food.splice(i, 1);
+    }, 'food ' + k);
+    render();
+  }
+
+  /* ---- render: Macro Ledger's render(), in pieces ---- */
+  function render() {
+    if (!root) return;
+    const today = P.dayKey();
+    if (day > today) day = today;
+    const T = shown(day), t = totals(day);
+    renderStart();
+    renderProfileLine(T);
+    renderDate(today);
+    renderDayType(T);
+    renderHeadline(T, t);
+    renderGauges(T, t);
+    renderLog(t, today);
+    renderWeek(today);
+    renderReadout(T);
+    renderRecent();
+  }
+  /* the first-run card waits for the first pull, so a profile still on its way doesn't flash it */
+  let ready = false;
+  P.store.ready.then(() => { ready = true; if (root) renderStart(); });
+  function renderStart() {
+    const el = $('fd-start'); if (!el) return;
+    el.hidden = !ready || !!profileFile();
+  }
+  function renderProfileLine(T) {
+    const pf = profileFile(), p = normProfile(pf);
+    const goalTxt = p.goal < 0 ? (Math.abs(p.goal) + '% deficit') : p.goal > 0 ? ('+' + p.goal + '% surplus') : 'maintenance';
+    $('fd-pline').textContent = p.weight + ' kg · ' + p.height + ' cm · ' + p.age + ' yrs · ' + T.base + ' kcal ' + goalTxt + (pf ? '' : ' · placeholder');
+  }
+  function renderDate(today) {
+    const d = keyToDate(day), isToday = day === today;
+    setH($('fd-dl'), '<small>' + (isToday ? 'Today' : DOW[d.getDay()]) + '</small>' + DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()]);
+    $('fd-next').disabled = day >= today;
+    $('fd-logh').textContent = isToday ? 'Today\'s log' : 'Log, ' + DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()];
+  }
+  function renderDayType(T) {
+    const on = T.drinking;
+    $('fd-dry').setAttribute('aria-pressed', String(!on));
+    $('fd-drink').setAttribute('aria-pressed', String(on));
+    $('fd-dtnote').textContent = on ? T.reserve + ' kcal held back · fat ' + T.fat + ' g · carbs ' + T.carb + ' g' : '';
+  }
+  function renderHeadline(T, t) {
+    const left = T.kcal - t.kcal;
+    let state = 'under', lab = 'Calories remaining', big, cap;
+    if (left < 0) {
+      state = 'over'; lab = 'Over target';
+      big = '+' + r0(-left);
+      cap = r0(t.kcal) + ' eaten against a ' + T.kcal + ' kcal target.';
+    } else if (left <= T.kcal * 0.06) {
+      state = 'close';
+      big = r0(left);
+      cap = 'On target: ' + r0(t.kcal) + ' of ' + T.kcal + ' kcal logged.';
+    } else {
+      big = r0(left);
+      cap = r0(t.kcal) + ' of ' + T.kcal + ' kcal logged.';
+    }
+    $('fd-head').dataset.state = state;
+    $('fd-hl').textContent = lab;
+    $('fd-hb').textContent = big;
+    $('fd-hc').textContent = cap;
+  }
+  /* isLimit flips the meaning: a ceiling you stay under, not a total you chase */
+  function gauge(name, val, target, unit, isLimit) {
+    const pct = target > 0 ? (val / target) * 100 : 0;
+    const over = val > target * 1.02;
+    const close = !over && pct >= 92;
+    const state = over ? 'over' : close ? 'close' : 'under';
+    const c = isLimit ? (over ? 'var(--red)' : close ? 'var(--fd-warn)' : 'var(--fd-good)')
+      : (over ? 'var(--red)' : close ? 'var(--fd-good)' : 'var(--ink)');
+    const left = target - val;
+    const foot = over ? '<b>' + r0(-left) + ' ' + unit + '</b> over' : '<b>' + r0(left) + ' ' + unit + '</b> ' + (isLimit ? 'under the cap' : 'to go');
+    return '<div class="fd-g' + (isLimit ? ' fd-lim' : '') + '" data-state="' + state + '"><div class="fd-gt"><span class="fd-gn">' + name + (isLimit ? ' <small>cap</small>' : '') + '</span>' +
+      '<span class="fd-gf">' + r1(val) + '<span class="of"> / ' + r0(target) + ' ' + unit + '</span></span></div>' +
+      '<div class="fd-track"><div class="fd-fill" style="--pct:' + Math.min(100, pct).toFixed(1) + '%;--c:' + c + '"></div></div>' +
+      '<div class="fd-gfoot"><span>' + foot + '</span><span>' + Math.round(pct) + '%</span></div></div>';
+  }
+  function renderGauges(T, t) {
+    $('fd-gauges').innerHTML =
+      gauge('Calories', t.kcal, T.kcal, 'kcal') +
+      gauge('Protein', t.p, T.prot, 'g') +
+      gauge('Carbs', t.c, T.carb, 'g') +
+      gauge('Fat', t.f, T.fat, 'g') +
+      gauge('Sugar', t.s, T.sugar, 'g', true);
+  }
+  function renderLog(t) {
+    const list = entriesOf(day);
+    $('fd-count').textContent = list.length ? list.length + ' item' + (list.length > 1 ? 's' : '') : '';
+    const el = $('fd-log');
+    if (!list.length) setH(el, '<p class="fd-empty">Nothing logged for this day yet.</p>');
+    else {
+      setH(el, list.map((e, i) => '<div class="fd-entry"><div class="fd-grow"><div class="fd-en">' + esc(e.name) + '</div><div class="fd-qt">' + (e.qty ? esc(e.qty) : 'manual entry') + '</div></div>' +
+        '<div class="fd-mac"><b>' + r0(num(e.kcal)) + '</b>P ' + r1(num(e.p)) + ' · C ' + r1(num(e.c)) + ' · F ' + r1(num(e.f)) + '<br>sugar ' + r1(num(e.s)) + ' g</div>' +
+        '<button type="button" class="fd-del" data-id="' + esc(e.id == null ? '' : e.id) + '" data-i="' + i + '" aria-label="Remove ' + esc(e.name) + '">×</button></div>').join(''));
+    }
+    setH($('fd-totals'), [['Kcal', r0(t.kcal)], ['Protein', r1(t.p) + ' g'], ['Carbs', r1(t.c) + ' g'], ['Fat', r1(t.f) + ' g'], ['Sugar', r1(t.s) + ' g']]
+      .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join(''));
+    // Alcohol is 7 kcal/g and lands in none of the three macros
+    const gap = t.kcal - (t.p * 4 + t.c * 4 + t.f * 9);
+    const un = $('fd-un');
+    un.hidden = gap < 80;
+    setH(un, gap >= 80 ? '<b>' + r0(gap) + ' kcal</b> of this day\'s total sits outside protein, carbs and fat: that is what alcohol contributes. It counts against your calories but does nothing for training.' : '');
+  }
+  function renderWeek(today) {
+    const cells = [];
+    week(day).forEach((row) => {
+      const k = row.key, d = keyToDate(k), T = shown(k);
+      const ratio = row.kcal / T.kcal;
+      const max = Math.max(1.35, ratio);
+      const h = Math.min(100, (ratio / max) * 100);
+      const line = (1 / max) * 100;
+      const c = row.kcal === 0 ? 'var(--line)' : ratio > 1.02 ? 'var(--red)' : ratio >= 0.92 ? 'var(--fd-good)' : 'var(--ink)';
+      cells.push('<div class="fd-day"' + (k === today ? ' data-today="1"' : '') + (k === day ? ' data-cur="1"' : '') + '><div class="fd-dv">' + (row.kcal ? r0(row.kcal) : '–') + '</div>' +
+        '<div class="fd-wbar" title="' + k + ': ' + r0(row.kcal) + ' kcal of ' + T.kcal + '"><u style="--target:' + line.toFixed(1) + '%"></u><i style="--h:' + h.toFixed(1) + '%;--c:' + c + '"></i></div>' +
+        '<div class="fd-dlb">' + DOW[d.getDay()].slice(0, 2) + '</div></div>');
+    });
+    setH($('fd-week'), cells.join(''));
+  }
+  function renderReadout(T) {
+    setH($('fd-readout'), [['BMR', T.bmr + ' kcal'], ['Maintenance', T.tdee + ' kcal'], ['Target', T.kcal + ' kcal'], ['Protein', T.prot + ' g'], ['Carbs', T.carb + ' g'], ['Fat', T.fat + ' g'], ['Sugar cap', T.sugar + ' g'], ['Fibre aim', T.fibre + ' g']]
+      .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join(''));
+    const p = normProfile(profileFile());
+    const rate = p.goal < 0 ? (T.tdee - T.kcal) * 7 / 7700 : (T.kcal - T.tdee) * 7 / 7700;
+    const dir = p.goal < 0 ? 'loss' : 'gain';
+    setH($('fd-math'), p.goal === 0
+      ? 'Eating at maintenance: ' + T.tdee + ' kcal. Weight should hold steady.'
+      : 'A ' + Math.abs(T.tdee - T.kcal) + ' kcal daily gap projects to roughly <b>' + r1(Math.abs(rate)) + ' kg of ' + dir + ' a week</b>. Weigh in at the same time each morning and judge it on the weekly average, not one reading.');
+    const fatG = Math.round(p.drinkFat * p.weight), dryFatG = Math.round(p.fat * p.weight);
+    setH($('fd-drinknote'), 'Mark a day <b>Drinking</b> and ' + Math.round(p.drinkKcal) + ' kcal are held back before carbohydrate takes the remainder, with fat dropping from ' + dryFatG + ' g to ' + fatG + ' g. Alcohol is neither protein, carbohydrate nor fat, so its calories come out of no macro: leave them in and the carb target keeps its old figure while quietly becoming unreachable. <b>Log the drink as an entry as normal</b>; this reserves the room, it does not record it.');
+  }
+  function renderRecent() {
+    const items = itemsOf('foods/recent.json').slice(0, 6);
+    $('fd-recentw').hidden = !items.length;
+    setH($('fd-recent'), items.map((r, i) => '<button type="button" class="fd-chip" data-i="' + i + '">' + esc(r.name) + '</button>').join(''));
+  }
+
+  /* ---- search & add ---- */
+  function renderCuisines() {
+    const box = $('fd-cuis');
+    box.innerHTML = CUISINES.map((c) => '<button type="button" class="fd-chip" data-c="' + esc(c) + '" aria-pressed="' + (c === cuisine) + '">' + esc(c) + '</button>' + (GROUP_BREAK.includes(c) ? '<span class="fd-sep"></span>' : '')).join('');
+    const on = box.querySelector('.fd-chip[aria-pressed="true"]');
+    if (on) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+  }
+  function basisLabel(f) {
+    return f.unit === 'ea' ? (f.g ? 'per serve (' + f.g + ' g)' : 'per serve') : 'per ' + f.basis + ' ' + f.unit;
+  }
+  function renderResults(q) {
+    const el = $('fd-results');
+    $('fd-catnote').innerHTML = cuisine === 'Franchise'
+      ? '<p class="fd-note warn">Mixed sourcing. Nando\'s, McDonald\'s, KFC and Kenny Rogers figures come from published nutrition data; the rest are estimates built from comparable items, because those chains do not publish full macros everywhere. Treat every line as ±15% and overwrite any you can check against a receipt or in-store label.</p>'
+      : '';
+    q = String(q || '').trim().toLowerCase();
+    if (!q && !cuisine) { el.innerHTML = ''; el.hidden = true; return; }
+    el.hidden = false;
+    let hits = allFoods();
+    if (cuisine) hits = hits.filter((f) => f.cui === cuisine);
+    if (q) hits = hits.filter((f) => (f.name + ' ' + (f.cui || '')).toLowerCase().includes(q));
+    hits = hits.slice(0, cuisine && !q ? 150 : 25);
+    if (!hits.length) { el.innerHTML = '<p class="fd-none">No match: use "Enter manually".</p>'; return; }
+    const showCui = !cuisine;
+    el.innerHTML = hits.map((f) => '<button type="button" data-id="' + esc(f.id) + '"><span class="fd-grow"><span class="fd-rn">' + esc(f.name) + '</span>' +
+      (showCui ? '<span class="fd-cui">' + esc(f.cui || 'My foods') + '</span>' : '') + '</span><span class="fd-k">' + r0(num(f.kcal)) + ' kcal<br>' + esc(basisLabel(f)) + '</span></button>').join('');
+  }
+  function pick(id) {
+    picked = allFoods().find((f) => String(f.id) === id) || null;
+    const box = $('fd-picked');
+    if (!picked) { box.hidden = true; return; }
+    const f = picked, basis = num(f.basis) || 1;
+    box.hidden = false;
+    box.innerHTML = '<div class="fd-ph"><b>' + esc(f.name) + '</b><button type="button" class="fd-btn ghost" id="fd-pcancel">Cancel</button></div>' +
+      '<label class="f">Amount (' + (f.unit === 'ea' ? 'servings' : esc(f.unit)) + ')<input id="fd-pqty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(basis) + '"></label>' +
+      '<div class="fd-pg"><span>' + (f.unit === 'ea' && f.g ? 'One serving is about <b>' + esc(f.g) + ' g</b>' : '') + '</span><span id="fd-pgrams"></span></div>' +
+      '<div class="fd-prev" id="fd-pprev"></div>' +
+      '<button type="button" class="done fd-add" id="fd-padd">Add to log</button>';
+    const qty = $('fd-pqty');
+    const upd = () => {
+      const n = parseFloat(qty.value) || 0, k = n / basis;
+      $('fd-pprev').innerHTML = [['kcal', r0(num(f.kcal) * k)], ['P', r1(num(f.p) * k)], ['C', r1(num(f.c) * k)], ['F', r1(num(f.f) * k)], ['sugar', r1(num(f.s) * k)]]
+        .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join('');
+      $('fd-pgrams').innerHTML = f.unit === 'ea' && f.g ? '<b>' + r0(n * f.g) + ' g</b> total' : '';
+    };
+    qty.addEventListener('input', upd);
+    upd();
+    try { qty.focus({ preventScroll: true }); qty.select(); } catch (e) {}
+    try { box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    $('fd-pcancel').addEventListener('click', () => { picked = null; box.hidden = true; });
+    $('fd-padd').addEventListener('click', () => {
+      const n = parseFloat(qty.value) || 0;
+      if (n <= 0) { qty.focus(); return; }
+      const k = n / basis;
+      addEntry({
+        name: f.name,
+        qty: f.unit === 'ea' ? r1(n) + ' × serving' + (f.g ? ' · ' + r0(n * f.g) + ' g' : '') : r1(n) + ' ' + f.unit,
+        kcal: num(f.kcal) * k, p: num(f.p) * k, c: num(f.c) * k, f: num(f.f) * k, s: num(f.s) * k,
+      });
+      P.toast('Added ' + f.name + '.');
+      box.hidden = true; picked = null;
+      $('fd-search').value = ''; renderResults('');
+    });
+  }
+  function switchPane(lib) {
+    $('fd-tablib').setAttribute('aria-selected', String(lib));
+    $('fd-tabman').setAttribute('aria-selected', String(!lib));
+    $('fd-panelib').hidden = !lib;
+    $('fd-paneman').hidden = lib;
+  }
+  function addManual() {
+    const v = (id) => $(id).value;
+    const name = v('fd-cname').trim() || 'Manual entry';
+    const p = +v('fd-cp') || 0, c = +v('fd-cc') || 0, f = +v('fd-cf') || 0;
+    const s = Math.min(+v('fd-cs') || 0, c);
+    const kcal = v('fd-ckcal') === '' ? (p * 4 + c * 4 + f * 9) : (+v('fd-ckcal') || 0);
+    const msg = $('fd-cmsg');
+    if (!kcal && !p && !c && !f) { msg.textContent = 'Enter calories or at least one macro.'; return; }
+    msg.textContent = '';
+    if ($('fd-csave').checked) {
+      putFile('foods/custom.json', (fl) => { fl.items.unshift({ id: 'C' + Date.now(), name: name, unit: 'ea', basis: 1, kcal: kcal, p: p, c: c, f: f, s: s }); }, 'food custom');
+    }
+    addEntry({ name: name, qty: null, kcal: kcal, p: p, c: c, f: f, s: s });
+    P.toast('Added ' + name + '.');
+    ['fd-cname', 'fd-ckcal', 'fd-cp', 'fd-cc', 'fd-cf', 'fd-cs'].forEach((id) => { $(id).value = ''; });
+    $('fd-csave').checked = false;
+    switchPane(true);
+  }
+
+  function setDayType(kind) {
+    const k = day;
+    putDay(k, (d) => {
+      if (kind === 'drinking') { if (d.drinking === true) return false; d.drinking = true; }
+      else { if (!('drinking' in d)) return false; delete d.drinking; } // dry is the absence of a mark
+    }, (kind === 'drinking' ? 'drinking ' : 'dry ') + k);
+    render();
+  }
+  function goDay(k) {
+    const today = P.dayKey();
+    day = k > today ? today : k;
+    P.go(day === today ? '#/food' : '#/food/' + day, { replace: true });
+    render();
+  }
+
+  /* ---- profile ---- */
+  const FIELDS = { 'fd-pw': 'weight', 'fd-ph': 'height', 'fd-pa': 'age', 'fd-psex': 'sex', 'fd-pact': 'act', 'fd-pgoal': 'goal', 'fd-pprot': 'prot', 'fd-pfat': 'fat', 'fd-pdk': 'drinkKcal', 'fd-pdf': 'drinkFat' };
+  /* sane ranges: a slip of the thumb (7582 kg) is refused and the field goes back to what was saved */
+  const RANGE = { weight: [25, 400, 'Weight: 25–400 kg.'], height: [100, 250, 'Height: 100–250 cm.'], age: [10, 110, 'Age: 10–110.'], act: [1, 2.5, 'Activity: 1.0–2.5.'],
+    goal: [-50, 50, 'Goal: −50 to +50%.'], prot: [0, 5, 'Protein: 0–5 g/kg.'], fat: [0, 3, 'Fat: 0–3 g/kg.'], drinkKcal: [0, 3000, 'Drink allowance: 0–3000 kcal.'], drinkFat: [0, 3, 'Fat on drinking days: 0–3 g/kg.'] };
+  function ensureOption(sel, val, label) {
+    if (![...sel.options].some((o) => o.value === val)) { const o = document.createElement('option'); o.value = val; o.textContent = label; sel.appendChild(o); }
+    sel.value = val;
+  }
+  function syncProfileInputs(force) {
+    const p = normProfile(profileFile());
+    Object.keys(FIELDS).forEach((id) => {
+      const el = $(id); if (!el || (!force && document.activeElement === el)) return;
+      const key = FIELDS[id];
+      if (key === 'act') ensureOption(el, p.act.toFixed(2), p.act.toFixed(2) + ' (your own)');
+      else if (key === 'goal') ensureOption(el, String(p.goal), (p.goal > 0 ? '+' : '') + p.goal + '%');
+      else el.value = String(p[key]);
+    });
+  }
+  function onProfileChange(id) {
+    const el = $(id), key = FIELDS[id];
+    const cur = profileFile();
+    const np = Object.assign({}, cur || {}, normProfile(cur));
+    if (key === 'sex') np.sex = el.value === 'female' ? 'female' : 'male';
+    else {
+      const v = parseFloat(String(el.value).replace(',', '.'));
+      const rg = RANGE[key];
+      if (!isFinite(v) || (rg && (v < rg[0] || v > rg[1]))) { $('fd-pmsg').textContent = rg ? rg[2] + ' Not saved.' : 'Not a number. Not saved.'; syncProfileInputs(true); return; }
+      $('fd-pmsg').textContent = '';
+      np[key] = v; // Macro Ledger used parseFloat(v)||old, which made "Maintain" (0) impossible to pick
+    }
+    np.configured = true;
+    let pr;
+    try { pr = P.store.put('profile.json', np, 'profile'); } catch (e) { saveFailed(e); return; }
+    pr.catch(saveFailed);
+    render();
+  }
+
+  /* ---------------- Bring in Macro Ledger ---------------- */
+  let mlData = null;
+  let importing = false;
+  function mlLocal() { try { return localStorage.getItem('macroLedger.v1'); } catch (e) { return null; } }
+  function parseBackup(raw) {
+    let o;
+    try { o = typeof raw === 'string' ? JSON.parse(raw) : raw; } catch (e) { throw new Error('That isn\'t a Macro Ledger backup: it doesn\'t read as JSON. Use "Copy backup" and paste all of it.'); }
+    if (!isObj(o) || !('profile' in o)) throw new Error('That isn\'t a Macro Ledger backup: it has no profile. Use "Copy backup" and paste all of it.');
+    const log = isObj(o.log) ? o.log : {};
+    const days = {};
+    let entries = 0;
+    Object.keys(log).filter((k) => KEY_RE.test(k) && Array.isArray(log[k])).sort().forEach((k) => {
+      const list = log[k].filter(isObj).map((e, i) => {
+        const en = { id: 'ml-' + k + '-' + i, name: String(e.name == null ? 'Manual entry' : e.name).slice(0, 120), qty: e.qty == null || e.qty === '' ? null : String(e.qty),
+          kcal: num(e.kcal), p: num(e.p), c: num(e.c), f: num(e.f), s: num(e.s), at: keyToDate(k).getTime() + 12 * 3600000 };
+        return en;
+      });
+      if (list.length) { days[k] = list; entries += list.length; }
+    });
+    const custom = (Array.isArray(o.custom) ? o.custom : []).filter((c) => isObj(c) && String(c.name || '').trim()).map((c) => ({
+      id: String(c.id || ('C' + Date.now())), name: String(c.name).trim().slice(0, 120), unit: c.unit === 'g' || c.unit === 'ml' ? c.unit : 'ea',
+      basis: num(c.basis) || 1, kcal: num(c.kcal), p: num(c.p), c: num(c.c), f: num(c.f), s: num(c.s),
+    }));
+    const dt = isObj(o.dayType) ? o.dayType : {};
+    const drink = Object.keys(dt).filter((k) => KEY_RE.test(k) && dt[k] === 'drinking').sort();
+    return { profile: isObj(o.profile) ? o.profile : null, configured: !!(isObj(o.profile) && o.profile.configured), days: days, entries: entries, custom: custom, drink: drink };
+  }
+  function showPreview(B) {
+    mlData = B;
+    const box = $('fd-mlprev');
+    const hasProf = !!profileFile();
+    const p = normProfile(B.profile);
+    const dayKeys = Object.keys(B.days);
+    const skip = dayKeys.filter((k) => entriesOf(k).length > 0).length;
+    const have = new Set(itemsOf('foods/custom.json').map((c) => String(c.name || '').trim().toLowerCase()));
+    const newCustom = B.custom.filter((c) => !have.has(c.name.toLowerCase())).length;
+    const span = dayKeys.length ? dayKeys[0] + ' to ' + dayKeys[dayKeys.length - 1] : '';
+    const goalTxt = p.goal < 0 ? (Math.abs(p.goal) + '% deficit') : p.goal > 0 ? ('+' + p.goal + '% surplus') : 'maintenance';
+    box.innerHTML = '<h4>What the backup holds</h4>' +
+      '<dl class="fd-ml">' +
+      '<div><dt>Profile</dt><dd>' + (B.profile ? esc(p.sex) + ', ' + esc(p.age) + ' yrs, ' + esc(p.height) + ' cm, ' + esc(p.weight) + ' kg · activity ×' + esc(p.act) + ' · ' + esc(goalTxt) + ' · protein ' + esc(p.prot) + ' g/kg, fat ' + esc(p.fat) + ' g/kg · drinking days ' + esc(p.drinkKcal) + ' kcal held back, fat ' + esc(p.drinkFat) + ' g/kg' + (B.configured ? '' : ' <b>(Macro Ledger\'s placeholders: never set)</b>') : 'none') + '</dd></div>' +
+      '<div><dt>Food log</dt><dd>' + dayKeys.length + ' days, ' + B.entries + ' entries' + (span ? ' (' + span + ')' : '') + (skip ? ' · <b>' + skip + (skip === 1 ? ' of those days already has' : ' of those days already have') + ' food in the app and will be skipped</b>' : '') + '</dd></div>' +
+      '<div><dt>Custom foods</dt><dd>' + B.custom.length + (B.custom.length ? ' (' + newCustom + ' new, ' + (B.custom.length - newCustom) + ' already here by name)' : '') + '</dd></div>' +
+      '<div><dt>Drinking days</dt><dd>' + B.drink.length + '</dd></div>' +
+      '</dl>' +
+      '<fieldset class="fd-ticks"><legend>Bring in</legend>' +
+      '<label><input type="checkbox" id="fd-mlp"' + (B.profile ? '' : ' disabled') + (B.profile && !hasProf ? ' checked' : '') + '> Profile' + (hasProf ? ' <small>(replaces the one in the app)</small>' : '') + '</label>' +
+      '<label><input type="checkbox" id="fd-mlf"' + (dayKeys.length ? ' checked' : ' disabled') + '> Food log</label>' +
+      '<label><input type="checkbox" id="fd-mlc"' + (B.custom.length ? ' checked' : ' disabled') + '> Custom foods</label>' +
+      '<label><input type="checkbox" id="fd-mld"' + (B.drink.length ? ' checked' : ' disabled') + '> Drinking marks</label>' +
+      '</fieldset>' +
+      '<div class="set-btns"><button type="button" class="done" id="fd-mlgo">Import</button><button type="button" class="nb" id="fd-mlx">Cancel</button></div>' +
+      '<p class="fd-mlstat" id="fd-mlstat" role="status"></p>';
+    box.hidden = false;
+    $('fd-mlgo').addEventListener('click', runImport);
+    $('fd-mlx').addEventListener('click', () => { if (importing) return; mlData = null; box.hidden = true; box.innerHTML = ''; });
+  }
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  async function runImport() {
+    if (importing || !mlData) return;
+    const B = mlData;
+    const opt = { profile: $('fd-mlp').checked, food: $('fd-mlf').checked, custom: $('fd-mlc').checked, drink: $('fd-mld').checked };
+    if (!opt.profile && !opt.food && !opt.custom && !opt.drink) { $('fd-mlstat').textContent = 'Tick at least one box.'; return; }
+    importing = true;
+    ['fd-mlgo', 'fd-mlx', 'fd-mlp', 'fd-mlf', 'fd-mlc', 'fd-mld', 'fd-mlread', 'fd-mlphone'].forEach((id) => { const el = $(id); if (el) el.disabled = true; });
+    const stat = (t) => { const el = $('fd-mlstat'); if (el) el.textContent = t; };
+    const res = { days: 0, entries: 0, skipped: 0, drink: 0, custom: 0, profile: false, failed: 0 };
+    let last = 0;
+    const gap = async () => { const w = last + GAP_MS - Date.now(); if (last && w > 0) await wait(w); };
+    const done = async (pr) => { last = Date.now(); const ok = await pr; if (!ok) res.failed++; return ok; };
+    try {
+      await P.store.ready;
+      if (opt.profile && B.profile) {
+        stat('Importing the profile…');
+        const cur = profileFile();
+        const np = Object.assign({}, cur || {}, normProfile(B.profile), { configured: true });
+        let pr;
+        try { pr = P.store.put('profile.json', np, 'profile (from Macro Ledger)').then(() => true, saveFailed); } catch (e) { pr = Promise.resolve(saveFailed(e)); }
+        res.profile = await done(pr);
+      }
+      if (opt.custom && B.custom.length) {
+        const have = new Set(itemsOf('foods/custom.json').map((c) => String(c.name || '').trim().toLowerCase()));
+        const ids = new Set(itemsOf('foods/custom.json').map((c) => String(c.id)));
+        const add = B.custom.filter((c) => !have.has(c.name.toLowerCase()));
+        if (add.length) {
+          await gap();
+          stat('Importing custom foods…');
+          add.forEach((c, i) => { if (ids.has(c.id)) c.id = 'C' + Date.now() + '-' + i; ids.add(c.id); });
+          const ok = await done(putFile('foods/custom.json', (f) => { f.items = f.items.concat(add); }, 'food custom (from Macro Ledger)'));
+          if (ok) res.custom = add.length;
+        }
+      }
+      const drinkSet = new Set(opt.drink ? B.drink : []);
+      const keys = [...new Set((opt.food ? Object.keys(B.days) : []).concat(opt.drink ? B.drink : []))].sort();
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        stat('Importing ' + (i + 1) + ' of ' + keys.length + ' days. Keep the app open until it finishes; it\'s safe to leave it on this screen.');
+        const d = dayFile(k) || {};
+        let ch = false, n = 0;
+        if (opt.food && B.days[k]) {
+          if (Array.isArray(d.food) && d.food.filter(isObj).length) res.skipped++;
+          else { d.food = B.days[k].map((e) => Object.assign({}, e)); n = d.food.length; ch = true; }
+        }
+        let dm = false;
+        if (drinkSet.has(k) && d.drinking !== true) { d.drinking = true; ch = true; dm = true; res.drink++; }
+        if (!ch) continue;
+        await gap();
+        let pr;
+        try { pr = P.store.put(P.dayPath(k), d, (n ? 'food ' : 'drinking ') + k + (n && dm ? ', drinking' : '') + ' (from Macro Ledger)').then(() => true, saveFailed); } catch (e) { pr = Promise.resolve(saveFailed(e)); }
+        const ok = await done(pr);
+        if (ok && n) { res.days++; res.entries += n; }
+        if (!ok) break; // the phone refused a write: stop, a re-run picks up from here
+      }
+      const parts = [];
+      if (res.profile) parts.push('profile');
+      parts.push(res.days + ' days (' + res.entries + ' entries)');
+      if (res.skipped) parts.push(res.skipped + (res.skipped === 1 ? ' day' : ' days') + ' skipped because ' + (res.skipped === 1 ? 'it' : 'they') + ' already had food in the app');
+      if (opt.drink) parts.push(res.drink + ' drinking marks');
+      if (opt.custom) parts.push(res.custom + ' custom foods');
+      stat((res.failed ? 'Stopped: this phone refused a write. Run it again; days already in are skipped. So far: ' : 'Done. Imported ') + parts.join(', ') + '. It syncs to your data repo in the background; the header shows its progress.');
+    } catch (e) {
+      console.error('[food] import failed', e);
+      stat('The import stopped. Run it again; days already in are skipped.');
+    } finally {
+      importing = false;
+      ['fd-mlread', 'fd-mlphone', 'fd-mlx'].forEach((id) => { const el = $(id); if (el) el.disabled = false; });
+      const go = $('fd-mlgo'); if (go) go.hidden = true;
+      render();
+      syncProfileInputs(true);
+    }
+  }
+  function readBackup(raw) {
+    const msg = $('fd-mlmsg');
+    msg.textContent = '';
+    try { showPreview(parseBackup(raw)); } catch (e) { msg.textContent = e.message; $('fd-mlprev').hidden = true; }
+  }
+
+  /* ---------------- mount ---------------- */
+  function opt(v, t) { return '<option value="' + v + '">' + t + '</option>'; }
+  function mount(el) {
+    root = el;
+    el.innerHTML =
+      '<div class="band top fd-top"><div class="in fd-in">' +
+      '<div class="fd-date"><button type="button" class="fd-nav" id="fd-prev" aria-label="Previous day">‹</button><p class="fd-dl" id="fd-dl" aria-live="polite"></p><button type="button" class="fd-nav" id="fd-next" aria-label="Next day">›</button></div>' +
+      '<div class="fd-dt" role="group" aria-label="Day type"><button type="button" id="fd-dry" aria-pressed="true">Dry</button><button type="button" id="fd-drink" aria-pressed="false">Drinking</button><span id="fd-dtnote"></span></div>' +
+      '<section class="fd-head" id="fd-head" data-state="under" aria-live="polite"><p class="fd-hl" id="fd-hl">Calories remaining</p><p class="fd-big" id="fd-hb">0</p><p class="fd-hc" id="fd-hc"></p></section>' +
+      '<p class="fd-pline" id="fd-pline"></p>' +
+      '</div></div>' +
+      '<div class="band fd-body"><div class="in fd-in">' +
+      '<section class="fd-card fd-start" id="fd-start" hidden><h3>Start here</h3><p>Every target on this tab is a placeholder (75 kg, 175 cm, 30 years) until you enter your own weight, height, age and goal. They\'re saved to your private data repo with the rest of your log.</p><button type="button" class="done" id="fd-setupbtn">Set my stats</button></section>' +
+      '<section class="fd-gauges" id="fd-gauges" aria-label="Today against targets"></section>' +
+      '<section class="fd-card"><h3>Log food</h3>' +
+      '<div class="fd-tabs" role="tablist"><button type="button" role="tab" id="fd-tablib" aria-selected="true">Search foods</button><button type="button" role="tab" id="fd-tabman" aria-selected="false">Enter manually</button></div>' +
+      '<div id="fd-panelib" class="fd-pane">' +
+      '<input type="search" id="fd-search" class="fd-in-search" placeholder="Search pho, katsu, dumplings, oats…" autocomplete="off" aria-label="Search foods">' +
+      '<div id="fd-recentw" hidden><p class="fd-lab">Recent</p><div class="fd-chips" id="fd-recent"></div></div>' +
+      '<div><p class="fd-lab">Browse: kitchens · takeaway &amp; drinks · ingredients</p><div class="fd-chips fd-scroller" id="fd-cuis"></div></div>' +
+      '<div id="fd-catnote"></div><div class="fd-results" id="fd-results" hidden></div><div class="fd-picked" id="fd-picked" hidden></div>' +
+      '</div>' +
+      '<div id="fd-paneman" class="fd-pane" hidden>' +
+      '<label class="f">What was it<input id="fd-cname" maxlength="120" placeholder="e.g. Thai green curry, takeaway"></label>' +
+      '<div class="fd-grid5">' +
+      '<label class="f">Kcal<input id="fd-ckcal" type="number" inputmode="numeric" min="0"></label>' +
+      '<label class="f">Protein<input id="fd-cp" type="number" inputmode="decimal" min="0"></label>' +
+      '<label class="f">Carbs<input id="fd-cc" type="number" inputmode="decimal" min="0"></label>' +
+      '<label class="f">Fat<input id="fd-cf" type="number" inputmode="decimal" min="0"></label>' +
+      '<label class="f">Sugar<input id="fd-cs" type="number" inputmode="decimal" min="0"></label>' +
+      '</div>' +
+      '<label class="fd-check"><input type="checkbox" id="fd-csave"> Save to my foods for next time</label>' +
+      '<button type="button" class="done fd-add" id="fd-cadd">Add to log</button><p class="fd-cmsg" id="fd-cmsg" role="status"></p>' +
+      '<p class="fd-note">Leave kcal blank and it fills itself in from the macros (4/4/9).</p>' +
+      '</div></section>' +
+      '<section class="fd-card"><div class="fd-hrow"><h3 id="fd-logh">Today\'s log</h3><span class="fd-lab" id="fd-count"></span></div>' +
+      '<div id="fd-log"></div><div class="fd-totals" id="fd-totals"></div><p class="fd-note warn" id="fd-un" hidden></p></section>' +
+      '<section class="fd-card"><div class="fd-hrow"><h3>Last 7 days</h3><span class="fd-lab">Line = target</span></div><div class="fd-week" id="fd-week"></div></section>' +
+      '<details class="fd-det" id="fd-setup"><summary>Body, activity &amp; targets</summary><div class="fd-dbody">' +
+      '<div class="fd-grid2">' +
+      '<label class="f">Weight (kg)<input id="fd-pw" type="number" inputmode="decimal" step="0.1"></label>' +
+      '<label class="f">Height (cm)<input id="fd-ph" type="number" inputmode="numeric"></label>' +
+      '<label class="f">Age<input id="fd-pa" type="number" inputmode="numeric"></label>' +
+      '<label class="f">Sex<select id="fd-psex">' + opt('male', 'Male') + opt('female', 'Female') + '</select></label>' +
+      '</div>' +
+      '<label class="f">Weekly activity<select id="fd-pact">' + opt('1.30', 'Desk job, little walking, 0–2 sessions') + opt('1.40', 'Desk job + 3–4 hard sessions') + opt('1.50', 'Active job, or 5–6 sessions') + opt('1.65', 'Physical job + daily training') + '</select></label>' +
+      '<label class="f">Goal<select id="fd-pgoal">' + opt('-25', 'Aggressive fat loss (−25%)') + opt('-20', 'Fat loss (−20%)') + opt('-10', 'Slow fat loss (−10%)') + opt('0', 'Maintain') + opt('10', 'Lean gain (+10%)') + '</select></label>' +
+      '<div class="fd-grid2">' +
+      '<label class="f">Protein g/kg<input id="fd-pprot" type="number" inputmode="decimal" step="0.1"></label>' +
+      '<label class="f">Fat g/kg<input id="fd-pfat" type="number" inputmode="decimal" step="0.1"></label>' +
+      '<label class="f">Drink allowance (kcal)<input id="fd-pdk" type="number" inputmode="numeric" step="10"></label>' +
+      '<label class="f">Fat g/kg, drinking days<input id="fd-pdf" type="number" inputmode="decimal" step="0.01"></label>' +
+      '</div>' +
+      '<p class="fd-cmsg" id="fd-pmsg" role="status"></p>' +
+      '<p class="fd-note" id="fd-drinknote"></p>' +
+      '<div class="fd-readout" id="fd-readout"></div>' +
+      '<p class="fd-note" id="fd-math"></p>' +
+      '<p class="fd-note warn"><b>About the sugar figure.</b> It counts <b>total</b> sugars: the sugar in fruit and milk as well as anything added. The 10%-of-calories cap it is measured against comes from the WHO guideline on <b>added</b> sugars, so fruit and milk push you toward a line they were never meant to count against. Read a day of whole fruit and yoghurt differently from the same number reached through soft drink. Whole foods use published composition data; restaurant dishes are estimated from what carries the sugar in them, because no chain publishes it.</p>' +
+      '<div class="fd-ml-box"><h4>Bring in Macro Ledger</h4>' +
+      '<p class="sub">Copies your Macro Ledger profile, food log, custom foods and drinking days into this app. Macro Ledger itself is not changed.</p>' +
+      '<div class="set-btns" id="fd-mlphonew" hidden><button type="button" class="nb" id="fd-mlphone">Read from this phone</button><span class="fd-lab">Macro Ledger has data in this browser</span></div>' +
+      '<label class="f">Or paste a backup (Macro Ledger → Backup &amp; data → Copy backup)<textarea id="fd-mlpaste" rows="3" spellcheck="false" autocomplete="off"></textarea></label>' +
+      '<div class="set-btns"><button type="button" class="nb" id="fd-mlread">Read backup</button></div>' +
+      '<p class="fd-cmsg" id="fd-mlmsg" role="status"></p>' +
+      '<div id="fd-mlprev" class="fd-mlprev" hidden></div>' +
+      '</div>' +
+      '</div></details>' +
+      '<p class="fd-foot">Mifflin-St Jeor BMR × activity, adjusted for goal. Protein and fat set per kg bodyweight; carbs take the remainder. Estimates, not medical advice.</p>' +
+      '</div></div>';
+
+    $('fd-prev').addEventListener('click', () => goDay(shiftDay(day, -1)));
+    $('fd-next').addEventListener('click', () => { if (day < P.dayKey()) goDay(shiftDay(day, 1)); });
+    $('fd-dry').addEventListener('click', () => setDayType('dry'));
+    $('fd-drink').addEventListener('click', () => setDayType('drinking'));
+    $('fd-search').addEventListener('input', (e) => {
+      // typing is the stronger intent: drop the kitchen filter so a search looks across the whole library
+      if (e.target.value.trim() && cuisine) { cuisine = null; renderCuisines(); }
+      renderResults(e.target.value);
+    });
+    $('fd-cuis').addEventListener('click', (e) => {
+      const b = e.target.closest('.fd-chip'); if (!b) return;
+      cuisine = cuisine === b.dataset.c ? null : b.dataset.c;
+      renderCuisines(); renderResults($('fd-search').value);
+    });
+    $('fd-results').addEventListener('click', (e) => { const b = e.target.closest('button[data-id]'); if (b) pick(b.dataset.id); });
+    $('fd-recent').addEventListener('click', (e) => {
+      const b = e.target.closest('.fd-chip'); if (!b) return;
+      const r = itemsOf('foods/recent.json')[+b.dataset.i]; if (!r) return;
+      // Macro Ledger dropped s here (macro-ledger.html l.1418); sugar is kept
+      addEntry({ name: r.name, qty: r.qty, kcal: r.kcal, p: r.p, c: r.c, f: r.f, s: r.s });
+      P.toast('Added ' + r.name + '.');
+    });
+    $('fd-log').addEventListener('click', (e) => { const b = e.target.closest('.fd-del'); if (b) removeEntry(b.dataset.id, +b.dataset.i); });
+    $('fd-tablib').addEventListener('click', () => switchPane(true));
+    $('fd-tabman').addEventListener('click', () => switchPane(false));
+    $('fd-cadd').addEventListener('click', addManual);
+    Object.keys(FIELDS).forEach((id) => $(id).addEventListener('change', () => onProfileChange(id)));
+    $('fd-setupbtn').addEventListener('click', () => {
+      const d = $('fd-setup'); d.open = true;
+      try { d.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+      $('fd-pw').focus({ preventScroll: true });
+    });
+    $('fd-mlread').addEventListener('click', () => readBackup($('fd-mlpaste').value));
+    $('fd-mlphone').addEventListener('click', () => { const raw = mlLocal(); if (raw) readBackup(raw); else $('fd-mlmsg').textContent = 'Macro Ledger has no data in this browser.'; });
+    $('fd-mlphonew').hidden = !mlLocal();
+
+    P.store.ready.then(() => { if (!profileFile()) $('fd-setup').open = true; });
+    const typing = () => { const a = document.activeElement; return !!(a && root.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); };
+    P.store.on('days/', () => render());
+    P.store.on('profile.json', () => { render(); syncProfileInputs(); });
+    P.store.on('foods/', () => { renderRecent(); if (!picked && !typing()) renderResults($('fd-search').value); });
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && P.currentTab() === 'food') render(); });
+
+    renderCuisines();
+    renderResults('');
+    syncProfileInputs(true);
+    switchPane(true);
+  }
+
+  P.tab('food', {
+    title: 'Food',
+    mount: mount,
+    show(el, args) {
+      const k = args && args.path && args.path[0];
+      const today = P.dayKey();
+      day = k && KEY_RE.test(k) && !isNaN(keyToDate(k).getTime()) ? (k > today ? today : k) : today;
+      if (k && k !== day) P.go(day === today ? '#/food' : '#/food/' + day, { replace: true });
+      render();
+    },
+  });
+
+  /* API for the other tabs */
+  P.food = {
+    targets: targets,
+    totals: totals,
+    week: week,
+    calc: (profile, drinking) => calc(normProfile(profile), drinking), // pure, for tests
+    count: LIB.length,
+  };
+})();

@@ -1,0 +1,39 @@
+/* Library: exercise sheet and browse view. Tokens (--bg --ink --mut --line --panel --red) and .tag come from base.css. */
+
+/* ---------- exercise sheet ---------- */
+.lib-sheet{display:grid;gap:12px;font-size:15px}
+.lib-plan{color:var(--mut);font-size:14px}
+.lib-plan b{color:var(--ink);font-weight:600}
+.lib-ph{display:flex;gap:8px;max-width:100%}
+.lib-ph figure{flex:1 1 0;max-width:50%;margin:0}
+.lib-ph img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:8px;background:var(--panel)}
+.lib-ph figcaption{margin-top:4px;font:600 13px/1.2 Barlow,sans-serif;color:var(--mut)}
+.lib-tags{display:flex;flex-wrap:wrap;gap:6px}
+.lib-tags .tag{margin-left:0;vertical-align:baseline;text-transform:capitalize}
+.lib-none{color:var(--mut);font-style:italic}
+.lib-lines{display:grid;gap:6px;margin:0}
+.lib-lines div{display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:8px;align-items:baseline}
+.lib-lines dt{font:600 13px/1.3 Barlow,sans-serif;color:var(--mut)}
+.lib-lines dd{margin:0;overflow-wrap:anywhere}
+
+/* ---------- browse ---------- */
+.lib-browse{display:grid;gap:10px;max-width:100%}
+.lib-q{display:grid;gap:4px;font-size:13px;color:var(--mut)}
+.lib-q input{font:16px/1.3 Barlow,sans-serif;min-height:44px;width:100%;padding:9px 12px;border:1px solid color-mix(in srgb,var(--ink) 35%,transparent);border-radius:8px;background:var(--bg);color:var(--ink)}
+.lib-q input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.lib-chips{display:flex;gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 0 4px;margin:0;-webkit-overflow-scrolling:touch}
+.lib-chips::-webkit-scrollbar{display:none}
+.lib-chips button{flex:0 0 auto;font:500 15px/1.2 Barlow,sans-serif;min-height:44px;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;white-space:nowrap}
+.lib-chips button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.lib-chips button:focus-visible{outline:3px solid var(--red);outline-offset:-3px}
+.lib-count{color:var(--mut);font-size:13px}
+.lib-list{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}
+.lib-list li{border-bottom:1px solid var(--line)}
+.lib-row{display:flex;align-items:center;gap:12px;width:100%;min-height:64px;padding:6px 2px;border:0;background:transparent;color:var(--ink);font:inherit;text-align:left;cursor:pointer}
+.lib-row:hover{background:var(--panel)}
+.lib-row:focus-visible{outline:3px solid var(--red);outline-offset:-3px}
+.lib-th{flex:0 0 56px;width:56px;height:56px;border-radius:6px;overflow:hidden;background:var(--panel)}
+.lib-th img{display:block;width:100%;height:100%;object-fit:cover}
+.lib-tx{display:grid;gap:2px;flex:1 1 auto;min-width:0}
+.lib-tx b{font-weight:600;font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+.lib-tx small{font-size:13px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

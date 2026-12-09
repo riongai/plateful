@@ -1,0 +1,161 @@
+/* Food tab: Macro Ledger's layout in the plan page's look. Tokens (--bg --ink --mut --line --panel --red --band),
+   .band/.top/.in, .f, .done, .nb, .set-btns and .sub come from base.css. Everything here is prefixed fd-. */
+#view-food{--fd-good:light-dark(#1d7a4e,#5cc48f);--fd-warn:light-dark(#9a6408,#e3a93f)}
+.fd-in{max-width:680px}
+.fd-top{padding-block:18px 22px}
+.fd-body{padding-top:18px}
+.fd-body .fd-in{display:grid;gap:16px}
+.fd-lab{font-size:13px;color:var(--mut);margin:0 0 6px}
+.fd-note{font-size:14px;line-height:1.5;color:var(--mut);background:var(--panel);border-left:3px solid var(--ink);padding:8px 10px;border-radius:0 6px 6px 0}
+.fd-note b{color:var(--ink);font-weight:600}
+.fd-note.warn{border-left-color:var(--fd-warn)}
+.fd-card{border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:grid;gap:12px}
+.fd-card h3{font-size:22px}
+.fd-hrow{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.fd-hrow .fd-lab{margin:0}
+.fd-grow{flex:1;min-width:0}
+
+/* date bar and day type, on the dark band */
+.fd-date{display:flex;align-items:center;gap:8px}
+.fd-nav{flex:none;width:44px;height:44px;border-radius:8px;border:1px solid #3a3a38;background:#262625;color:#f1f1ec;font:600 22px/1 Barlow,sans-serif;cursor:pointer;display:grid;place-items:center;padding:0}
+.fd-nav:disabled{opacity:.3;cursor:default}
+.fd-nav:focus-visible,.fd-dt button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.fd-dl{flex:1;text-align:center;font:700 22px/1.1 "Barlow Condensed",sans-serif}
+.fd-dl small{display:block;font:500 13px/1.3 Barlow,sans-serif;color:#a9a9a3}
+.fd-dt{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin-top:14px}
+.fd-dt button{font:500 15px/1.2 Barlow,sans-serif;min-height:40px;padding:8px 16px;border-radius:20px;border:1px solid #3a3a38;background:#262625;color:#e4e4de;cursor:pointer}
+.fd-dt button[aria-pressed=true]{background:#f1f1ec;color:#141414;border-color:#f1f1ec}
+#fd-dtnote{font-size:13px;color:#c9c9c3}
+
+/* headline */
+.fd-head{margin-top:18px}
+.fd-hl{font-size:14px;color:#a9a9a3}
+.fd-big{font:700 clamp(56px,14vw,76px)/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em;margin:2px 0 4px}
+.fd-hc{font-size:15px;color:#c9c9c3}
+.fd-head[data-state=over] .fd-big,.fd-head[data-state=over] .fd-hl{color:#ff6a58}
+.fd-head[data-state=close] .fd-big{color:#7bd49d}
+.fd-pline{margin-top:12px;font-size:13px;color:#8f8f8a}
+
+/* gauges */
+.fd-gauges{display:grid;gap:14px;padding:2px 0}
+.fd-gt{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.fd-gn{font-weight:600;font-size:15px}
+.fd-gn small{font-size:12px;font-weight:600;color:var(--mut);border:1px solid var(--line);border-radius:10px;padding:0 6px;margin-left:4px;vertical-align:1px}
+.fd-gf{font:700 20px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap}
+.fd-gf .of{color:var(--mut);font-weight:600;font-size:16px}
+.fd-track{position:relative;height:12px;border-radius:3px;background:color-mix(in srgb,var(--ink) 8%,transparent);overflow:hidden;margin-top:5px}
+.fd-track::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(25% - 1px),color-mix(in srgb,var(--bg) 80%,transparent) calc(25% - 1px),color-mix(in srgb,var(--bg) 80%,transparent) 25%)}
+.fd-fill{position:absolute;inset:0 auto 0 0;width:var(--pct,0%);background:var(--c,var(--ink));border-radius:3px 0 0 3px}
+.fd-g[data-state=over] .fd-fill{background-image:repeating-linear-gradient(135deg,rgba(255,255,255,.34) 0 4px,transparent 4px 9px)}
+.fd-g.fd-lim .fd-track{border-right:3px solid var(--mut)}
+.fd-gfoot{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--mut);margin-top:4px}
+.fd-gfoot b{color:var(--ink);font-weight:600}
+@media(prefers-reduced-motion:no-preference){.fd-fill{transition:width .28s cubic-bezier(.4,0,.2,1)}}
+
+/* log food */
+.fd-tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:3px;background:var(--panel);border:1px solid var(--line);border-radius:9px}
+.fd-tabs button{min-height:40px;border:0;border-radius:6px;background:transparent;color:var(--mut);font:600 15px/1.2 Barlow,sans-serif;cursor:pointer}
+.fd-tabs button[aria-selected=true]{background:var(--ink);color:var(--bg)}
+.fd-pane{display:grid;gap:12px}
+.fd-in-search{font:16px/1.4 Barlow,sans-serif;padding:10px 12px;border:1px solid color-mix(in srgb,var(--ink) 35%,transparent);border-radius:8px;background:var(--bg);color:var(--ink);width:100%;min-height:44px}
+.fd-chips{display:flex;flex-wrap:wrap;gap:6px}
+.fd-chip{font:500 14px/1.2 Barlow,sans-serif;min-height:36px;padding:7px 12px;border-radius:20px;border:1px solid var(--line);background:var(--panel);color:var(--ink);cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fd-chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.fd-scroller{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding-bottom:2px}
+.fd-scroller::-webkit-scrollbar{display:none}
+.fd-scroller .fd-chip{flex:0 0 auto}
+.fd-sep{flex:0 0 auto;width:1px;align-self:stretch;background:var(--line);margin:3px 4px}
+.fd-results{display:flex;flex-direction:column;max-height:320px;overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px}
+.fd-results button{display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left;min-height:48px;border:0;border-bottom:1px solid var(--line);background:var(--bg);color:var(--ink);padding:9px 12px;font:15px/1.3 Barlow,sans-serif;cursor:pointer}
+.fd-results button:last-child{border-bottom:0}
+.fd-results button:hover{background:var(--panel)}
+.fd-rn{display:block}
+.fd-cui{display:block;font-size:12px;color:var(--mut);margin-top:2px}
+.fd-k{font-size:13px;color:var(--mut);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.fd-none{padding:12px;font-size:14px;color:var(--mut)}
+.fd-picked{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:10px}
+.fd-ph{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fd-ph b{font-weight:600;font-size:16px}
+.fd-btn.ghost{font:500 15px Barlow,sans-serif;min-height:44px;padding:8px 12px;border:0;border-radius:8px;background:transparent;color:var(--mut);cursor:pointer}
+.fd-pg{display:flex;justify-content:space-between;gap:8px;font-size:13px;color:var(--mut)}
+.fd-pg b{color:var(--ink);font-weight:600}
+.fd-prev,.fd-readout,.fd-totals{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.fd-prev div,.fd-readout div{background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:6px 4px;text-align:center}
+.fd-prev b,.fd-readout b,.fd-totals b{display:block;font:700 19px/1.1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.fd-prev span,.fd-readout span,.fd-totals span{display:block;font-size:12px;color:var(--mut)}
+.fd-add{width:100%}
+.fd-grid5{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}
+.fd-grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.fd-check{display:flex;align-items:center;gap:10px;font-size:15px;min-height:44px;cursor:pointer}
+.fd-check input,.fd-ticks input{width:20px;height:20px;accent-color:var(--red);flex:none}
+.fd-cmsg{font-size:14px;color:var(--red)}
+.fd-cmsg:empty{display:none}
+#view-food .f select{font:16px/1.4 Barlow,sans-serif;padding:10px;border:1px solid color-mix(in srgb,var(--ink) 35%,transparent);border-radius:6px;background:var(--bg);color:var(--ink);width:100%;min-height:44px}
+#view-food .f input,#view-food .f select{min-height:44px}
+#view-food .f select:focus-visible,.fd-in-search:focus-visible,.fd-chip:focus-visible,.fd-tabs button:focus-visible,.fd-results button:focus-visible,.fd-del:focus-visible,.fd-det summary:focus-visible,.fd-btn:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+
+/* the day's log */
+.fd-entry{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.fd-entry:last-child{border-bottom:0}
+.fd-en{font-weight:600;font-size:16px;line-height:1.25;overflow-wrap:anywhere}
+.fd-qt{font-size:13px;color:var(--mut)}
+.fd-mac{font-size:13px;color:var(--mut);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.fd-mac b{display:block;font:700 19px/1.1 "Barlow Condensed",sans-serif;color:var(--ink)}
+.fd-del{flex:none;width:44px;height:44px;border:0;border-radius:8px;background:transparent;color:var(--mut);font-size:22px;line-height:1;cursor:pointer}
+.fd-del:hover{color:var(--red);background:color-mix(in srgb,var(--red) 10%,transparent)}
+.fd-empty{color:var(--mut);font-size:15px;padding:12px 0;text-align:center}
+.fd-totals{padding-top:10px;border-top:2px solid var(--ink);text-align:center}
+
+/* week strip */
+.fd-week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px;align-items:end}
+.fd-day{display:flex;flex-direction:column;align-items:center;gap:5px}
+.fd-wbar{width:100%;height:64px;background:color-mix(in srgb,var(--ink) 6%,transparent);border-radius:3px;position:relative;overflow:hidden}
+.fd-wbar i{position:absolute;left:0;right:0;bottom:0;height:var(--h,0%);background:var(--c,var(--ink));display:block}
+.fd-wbar u{position:absolute;left:0;right:0;bottom:var(--target,100%);height:2px;background:var(--red);opacity:.75}
+.fd-dlb{font-size:13px;color:var(--mut)}
+.fd-dv{font:600 14px/1 "Barlow Condensed",sans-serif;color:var(--mut);font-variant-numeric:tabular-nums}
+.fd-day[data-today="1"] .fd-dlb{color:var(--red);font-weight:600}
+.fd-day[data-cur="1"] .fd-dv{color:var(--ink)}
+
+/* settings */
+.fd-det{border:1px solid var(--line);border-radius:8px}
+.fd-det summary{min-height:52px;padding:12px 16px;cursor:pointer;font:700 22px/1.1 "Barlow Condensed",sans-serif;list-style:none;display:flex;justify-content:space-between;align-items:center;gap:10px}
+.fd-det summary::-webkit-details-marker{display:none}
+.fd-det summary::after{content:"+";font:500 22px/1 Barlow,sans-serif;color:var(--mut)}
+.fd-det[open] summary::after{content:"–"}
+.fd-det[open] summary{border-bottom:1px solid var(--line)}
+.fd-dbody{padding:14px 16px;display:grid;gap:12px}
+.fd-readout{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fd-readout div{background:var(--panel)}
+.fd-start{border-color:var(--red);border-left-width:4px}
+.fd-start p{font-size:15px}
+.fd-start .done{justify-self:start}
+.fd-foot{font-size:13px;color:var(--mut);text-align:center}
+
+/* bring in Macro Ledger */
+.fd-ml-box{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:10px}
+.fd-ml-box h4,.fd-mlprev h4{font:700 20px/1.1 "Barlow Condensed",Barlow,sans-serif;margin:0}
+.fd-ml-box .sub{margin:0}
+.fd-ml-box .set-btns .fd-lab{margin:0}
+.fd-ml-box textarea{font:14px/1.4 ui-monospace,Menlo,monospace}
+.fd-mlprev{display:grid;gap:10px;padding:12px;background:var(--panel);border-radius:8px}
+.fd-ml{margin:0;display:grid;gap:8px}
+.fd-ml div{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;font-size:14px}
+.fd-ml dt{color:var(--mut)}
+.fd-ml dd{margin:0;overflow-wrap:anywhere}
+.fd-ml dd b{font-weight:600}
+.fd-ticks{border:0;margin:0;padding:0;display:grid;gap:2px}
+.fd-ticks legend{font-size:13px;color:var(--mut);padding:0;margin-bottom:4px}
+.fd-ticks label{display:flex;align-items:center;gap:10px;min-height:44px;font-size:15px;cursor:pointer}
+.fd-ticks small{color:var(--mut);font-size:13px}
+.fd-mlstat{font-size:15px;font-weight:500}
+.fd-mlstat:empty{display:none}
+
+@media(max-width:600px){
+  .fd-grid5{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .fd-grid5 label:first-child{grid-column:1/-1}
+  .fd-readout{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .fd-ml div{grid-template-columns:minmax(0,1fr);gap:2px}
+  .fd-card{padding:12px}
+}
+@media(max-width:380px){.fd-prev,.fd-totals{gap:3px}.fd-prev b,.fd-totals b{font-size:17px}}
