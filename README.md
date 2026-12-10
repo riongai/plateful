@@ -22,7 +22,7 @@ Settings and kept on the phone. Every change is saved on the phone first and syn
 
 ## Credits
 
-Exercise names, muscles and photos: [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense),
+Exercise names, muscles, photos and step-by-step instructions: [free-exercise-db](https://github.com/yuhonas/free-exercise-db) (Unlicense),
 pinned to one commit. Fonts: Barlow and Barlow Condensed (SIL Open Font License), from Google Fonts.
 
 ## Deploying

@@ -178,6 +178,48 @@
     }, true);
   }
 
+  // Step-by-step instructions (free-exercise-db), {<library id>: [step, ...]}: fetched on the first sheet open and
+  // kept in memory; the service worker precaches the file for the gym. A failed fetch leaves the sheet without
+  // steps and is tried again on the next open.
+  var steps = null, stepsP = null;
+  function loadSteps() {
+    if (steps) return Promise.resolve(steps);
+    if (!stepsP) {
+      stepsP = fetch('data/instructions.json').then(function (r) {
+        if (!r.ok) throw new Error('instructions ' + r.status);
+        return r.json();
+      }).then(function (j) {
+        steps = j && typeof j === 'object' && !Array.isArray(j) ? j : {};
+        return steps;
+      }).catch(function (err) {
+        stepsP = null;
+        console.warn('[library] exercise steps not loaded', err && err.message);
+        return null;
+      });
+    }
+    return stepsP;
+  }
+  var STEPS_OPEN = 4; // longer lists start folded behind "Show steps"
+  // Shown above the steps, folded or not: the dataset's steps are generic and sometimes disagree with the plan.
+  var STEPS_NOTE = 'General steps from a public exercise library.';
+  var STEPS_NOTE_PLAN = 'General steps from a public exercise library. Where they differ from the plan\'s cue, sets or reps, follow the plan.';
+  function stepsHtml(list, hasCue) {
+    list = Array.isArray(list) ? list.filter(function (s) { return typeof s === 'string' && s.trim(); }) : [];
+    if (!list.length) return '';
+    var ol = '<ol class="lib-steps">' + list.map(function (s) { return '<li>' + esc(s) + '</li>'; }).join('') + '</ol>';
+    return '<p class="lib-how-note">' + (hasCue ? STEPS_NOTE_PLAN : STEPS_NOTE) + '</p><details class="lib-how"' + (list.length <= STEPS_OPEN ? ' open' : '') + '><summary><span class="lib-how-h">How to do it</span>' +
+      '<span class="lib-how-n">' + list.length + ' steps</span></summary>' + ol + '</details>';
+  }
+  function fillSteps(box, id, hasCue) {
+    function put(all) {
+      var html = all && Object.prototype.hasOwnProperty.call(all, id) ? stepsHtml(all[id], hasCue) : '';
+      var slot = box.querySelector('.lib-how-slot');
+      if (!slot) return;
+      if (html) slot.outerHTML = html; else slot.remove();
+    }
+    if (steps) put(steps); else loadSteps().then(put);
+  }
+
   function sheet(name, plan) {
     plan = plan || {};
     if (typeof P.sheet !== 'function') { console.warn('P.library.sheet: P.sheet is missing'); return; }
@@ -213,10 +255,12 @@
         return '<div><dt>' + l[0] + '</dt><dd>' + esc(l[1]) + '</dd></div>';
       }).join('') + '</dl>';
     }
+    if (e && e.id) html += '<div class="lib-how-slot"></div>';
     var box = document.createElement('div');
     box.className = 'lib-sheet';
     box.innerHTML = html;
     onImgError(box);
+    if (e && e.id) fillSteps(box, e.id, plan.cue != null && String(plan.cue).trim() !== '');
     return P.sheet(box, { title: e ? e.name : (planName || 'Exercise') });
   }
 
