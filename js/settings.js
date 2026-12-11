@@ -26,6 +26,7 @@
       '<div class="set-btns"><button type="submit" class="done" id="gh-save">Save and connect</button><button type="button" class="nb" id="gh-test">Test</button><button type="button" class="nb" id="gh-sync"' + (has ? '' : ' disabled') + '>Sync now</button><button type="button" class="nb" id="gh-off"' + (has ? '' : ' disabled') + '>Disconnect</button></div>' +
       '<p class="set-msg" id="gh-msg" role="status"></p>' +
       '</form>' +
+      '<h4>Watch data</h4>' + watchHtml() +
       '<h4>Theme</h4>' +
       '<div class="weeks set-theme" role="group" aria-label="Theme">' + ['system', 'light', 'dark'].map((t) => '<button type="button" data-t="' + t + '" aria-pressed="' + (t === theme) + '">' + t.charAt(0).toUpperCase() + t.slice(1) + '</button>').join('') + '</div>';
     const close = P.sheet(html, { title: 'Settings' });
@@ -72,6 +73,8 @@
       msg('Disconnected. The token is removed from this phone; your log stays here and syncs when you connect again.');
       if (P.store) P.store.reconnect();
     });
+    q('w-get').addEventListener('click', () => { if (P.health) P.health.requested(); });
+    q('w-help').addEventListener('click', openHelp);
     box.querySelector('.set-theme').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-t]'); if (!b) return;
       P.setPref('theme', b.dataset.t);
@@ -79,6 +82,34 @@
       box.querySelectorAll('.set-theme button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     });
     return close;
+  }
+
+  /* Apple Watch data from the "Plateful health" shortcut (P.health) */
+  function watchHtml() {
+    const last = P.health ? P.health.last() : null;
+    const n = P.health ? P.health.nights().length : 0;
+    const when = last ? last.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + P.hhmm(last.getTime()) : '';
+    return '<p class="sub">An iPhone shortcut reads sleep, HRV, resting heart rate, active energy and workouts from Apple Health and sends them to your data repo. Today uses last night\'s sleep when you haven\'t typed it; Progress shows the rest.</p>' +
+      '<p class="set-st" id="w-st">' + (last ? 'Newest watch data: ' + esc(when) + ' · ' + n + (n === 1 ? ' night' : ' nights') + ' of sleep on this phone' : 'No watch data yet.') + '</p>' +
+      '<div class="set-btns"><button type="button" class="nb" id="w-help">Setup steps</button><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>';
+  }
+  /* the recipe, rendered from help/watch-shortcut.md (precached by the service worker) */
+  let helpText = null;
+  async function openHelp() {
+    const box = document.createElement('div');
+    box.className = 'md set-help';
+    box.innerHTML = '<p class="sub">Loading…</p>';
+    P.sheet(box, { title: 'Watch data: setup steps' });
+    try {
+      if (helpText == null) {
+        const r = await fetch('help/watch-shortcut.md');
+        if (!r.ok) throw new Error('help ' + r.status);
+        helpText = await r.text();
+      }
+      box.innerHTML = P.md ? P.md(helpText) : '<pre>' + esc(helpText) + '</pre>';
+    } catch (e) {
+      box.innerHTML = '<p class="sub">The setup steps couldn\'t be loaded. Open the app once with signal, then try again.</p>';
+    }
   }
 
   P.settings = { open: open };

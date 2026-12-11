@@ -538,12 +538,14 @@
     const blockChanged = () => { if (typing()) { blockWait = true; return; } blockWait = false; if (useBlock()) render(); };
     P.program.onChange(blockChanged);
     $('rows').addEventListener('focusout', () => { if (blockWait) setTimeout(() => { if (blockWait && !typing()) blockChanged(); }, 0); });
-    /* the short day follows today's sleep entry; rebuild only when nobody is typing */
-    P.store.on('days/', () => {
+    /* the short day follows today's sleep entry, or the watch night without one; rebuild only when nobody is typing */
+    const sleepChanged = () => {
       if (!S.length) return;
       const sd = wk === P.program.week() && P.program.shortDay(P.dayKey());
       if (sd !== SHORT && !(document.activeElement && document.activeElement.closest('#rows'))) sheet();
-    });
+    };
+    P.store.on('days/', sleepChanged);
+    P.store.on('health/', sleepChanged);
   }
 
   async function onDone() {

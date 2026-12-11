@@ -200,3 +200,4 @@ body.resting #toast{bottom:calc(var(--tabh) + var(--resth) + var(--safe-b) + 14p
 .set-theme{margin-top:6px}
 @media(max-width:600px){.set-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-grid label:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){.sheet-back,#toast{transition:none}}
+.set-btns a.nb{text-decoration:none;display:inline-flex;align-items:center}

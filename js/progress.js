@@ -588,10 +588,113 @@
     return h + '</div></div>';
   }
 
+
+  /* ---------------- recovery: watch data (P.health) and typed sleep ----------------
+     Plain numbers against the user's own recent average: no judgement words, no good/bad colours, no score. */
+  const RDAYS = 28;
+  const CHD = []; // per day chart: [{x, tip}] for tap-to-source
+  function dayChart(o) {
+    const W = 340, H = 132, L = 34, R = 50, T = 14, B = 22;
+    const n = o.days.length, sw = (W - L - R) / n;
+    const xs = (i) => L + sw * (i + 0.5);
+    const vals = o.vals.filter((v) => v != null);
+    const tk = o.bar ? ticks(0, Math.max.apply(null, vals), o.int) : ticks(Math.min.apply(null, vals), Math.max.apply(null, vals), o.int);
+    const y = (v) => T + (1 - (v - tk.a) / (tk.b - tk.a)) * (H - T - B);
+    const f1 = (v) => (Math.round(v * 10) / 10).toFixed(1);
+    const id = CHD.push(o.days.map((k, i) => ({ x: xs(i), tip: o.tips[i] }))) - 1;
+    let s = '<svg class="ch dch" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(o.aria) + '" data-dch="' + id + '" preserveAspectRatio="xMidYMid meet">';
+    for (let i = 0; i <= tk.n; i++) {
+      const v = tk.a + i * tk.st;
+      s += '<line class="g" x1="' + L + '" x2="' + (W - R + 4) + '" y1="' + f1(y(v)) + '" y2="' + f1(y(v)) + '"/><text class="yt" x="' + (L - 5) + '" y="' + f1(y(v) + 3.5) + '" text-anchor="end">' + tickTxt(v, tk.st) + '</text>';
+    }
+    for (let i = n - 1; i >= 0; i -= 7) {
+      s += '<line class="xt" x1="' + f1(xs(i)) + '" x2="' + f1(xs(i)) + '" y1="' + (H - B) + '" y2="' + (H - B + 4) + '"/><text class="mt" x="' + f1(xs(i)) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(dm(o.days[i])) + '</text>';
+    }
+    s += '<line class="ax" x1="' + L + '" x2="' + (W - R + 4) + '" y1="' + (H - B) + '" y2="' + (H - B) + '"/>';
+    if (o.bar) {
+      const bw = Math.max(2, sw * 0.68);
+      o.vals.forEach((v, i) => {
+        if (v == null) return;
+        const top = y(v), base = y(tk.a);
+        s += '<rect class="' + (o.cls ? o.cls[i] : 'bt') + '" x="' + f1(xs(i) - bw / 2) + '" y="' + f1(top) + '" width="' + f1(bw) + '" height="' + f1(Math.max(0.5, base - top)) + '"><title>' + esc(o.tips[i]) + '</title></rect>';
+      });
+    } else {
+      let prev = -1;
+      o.vals.forEach((v, i) => {
+        if (v == null) return;
+        if (prev === i - 1 && prev >= 0) s += '<line class="ln" x1="' + f1(xs(prev)) + '" y1="' + f1(y(o.vals[prev])) + '" x2="' + f1(xs(i)) + '" y2="' + f1(y(v)) + '"/>';
+        s += '<circle class="pb" cx="' + f1(xs(i)) + '" cy="' + f1(y(v)) + '" r="2.6"><title>' + esc(o.tips[i]) + '</title></circle>';
+        prev = i;
+      });
+    }
+    let li = -1;
+    o.vals.forEach((v, i) => { if (v != null) li = i; });
+    if (li >= 0) s += '<text class="dv" x="' + f1(Math.min(xs(li) + 6, W - R + 8)) + '" y="' + f1(Math.max(10, Math.min(H - B - 2, y(o.vals[li]) + 3.5))) + '">' + esc(o.fmt(o.vals[li])) + '</text>';
+    return s + '</svg>';
+  }
+  function avgOf(rows, f, n, skipToday) {
+    const r = rows.slice(-n).filter((x) => !(skipToday && x.k === P.dayKey())).map(f).filter((v) => v != null);
+    return r.length ? { v: r.reduce((a, v) => a + v, 0) / r.length, n: r.length } : null;
+  }
+  function recovery() {
+    if (!P.health || !P.health.has()) return '<p class="sub">No watch data yet. Set up the shortcut: Settings (the gear, top right) → Watch data.</p>';
+    const today = P.dayKey();
+    const rows = [];
+    for (let i = RDAYS - 1; i >= 0; i--) {
+      const k = keyAdd(today, -i);
+      const f = P.store.get(P.dayPath(k));
+      const ts = f && f.sleep && typeof f.sleep === 'object' ? f.sleep : null;
+      const th = ts && ts.h != null && ts.h !== '' && isFinite(num(ts.h)) ? num(ts.h) : null;
+      const n = P.health.night(k), d = P.health.day(k) || {};
+      rows.push({ k: k, sleep: th != null ? th : n && n.h != null ? n.h : null, typed: th != null, night: n, rhr: d.rhr, hrv: d.hrv, energy: d.energy, workouts: d.workouts || [] });
+    }
+    const span = dm(rows[0].k) + ' to ' + dm(today);
+    const count = (f) => rows.filter((r) => f(r) != null).length;
+    const charts = [
+      { title: 'Sleep, hours', bar: true, f: (r) => r.sleep, fmt: (v) => r1(v) + ' h', cls: rows.map((r) => (r.typed ? 'bt' : 'bw')),
+        tip: (r) => dm(r.k) + ': ' + (r.sleep == null ? 'no sleep recorded' : r1(r.sleep) + ' h ' + (r.typed ? '(typed on Today, ' + r.k + ')' : '(watch' + (r.night && r.night.wakes != null ? ', ' + r.night.wakes + (r.night.wakes === 1 ? ' wake-up' : ' wake-ups') + ' of ' + Math.round(P.health.WAKE_MIN_MS / 60000) + '+ min' : '') + ')')),
+        note: '<span class="rk"><i class="k-bt"></i>Typed on Today</span><span class="rk"><i class="k-bw"></i>From the watch</span>' },
+      { title: 'Resting heart rate, bpm', f: (r) => r.rhr, fmt: (v) => String(Math.round(v)), int: true, tip: (r) => dm(r.k) + ': ' + (r.rhr == null ? 'no reading' : r.rhr + ' bpm (watch, daily mean)') },
+      { title: 'HRV, ms (daily mean)', f: (r) => r.hrv, fmt: (v) => String(Math.round(v)), int: true, tip: (r) => dm(r.k) + ': ' + (r.hrv == null ? 'no reading' : r.hrv + ' ms (watch, mean of the day\'s readings)') },
+      { title: 'Active energy, kcal', bar: true, f: (r) => r.energy, fmt: (v) => String(Math.round(v)), int: true, cls: rows.map(() => 'bt'), tip: (r) => dm(r.k) + ': ' + (r.energy == null ? 'no reading' : r.energy + ' kcal (watch' + (r.k === today ? ', today so far' : '') + ')') },
+    ];
+    let h = '<div class="rec">';
+    charts.forEach((c) => {
+      const vals = rows.map(c.f);
+      h += '<div class="rec-c"><h3>' + esc(c.title) + '</h3>';
+      if (!vals.some((v) => v != null)) { h += '<p class="sub">None in the last ' + RDAYS + ' days.</p></div>'; return; }
+      h += dayChart({ days: rows.map((r) => r.k), vals: vals, bar: !!c.bar, int: !!c.int, cls: c.cls, fmt: c.fmt, tips: rows.map(c.tip),
+        aria: c.title + ', ' + span + ': ' + count(c.f) + ' days with a value; latest ' + c.fmt(vals.filter((v) => v != null).slice(-1)[0]) + '.' }) +
+        (c.note ? '<p class="rkey">' + c.note + '</p>' : '') + '<p class="pt" aria-live="polite">Tap a day for its value and source.</p></div>';
+    });
+    h += '</div>';
+    // 7-day vs 28-day averages, plain numbers
+    const line = (label, f, unit, dec, skip) => {
+      const a7 = avgOf(rows, f, 7, skip), a28 = avgOf(rows, f, RDAYS, skip);
+      const fm = (a) => (a ? (dec ? r1(a.v) : String(Math.round(a.v))) + ' ' + unit + '<small>' + a.n + (a.n === 1 ? ' day' : ' days') + '</small>' : '–');
+      return '<tr><th scope="row">' + esc(label) + '</th><td class="num">' + fm(a7) + '</td><td class="num">' + fm(a28) + '</td></tr>';
+    };
+    h += '<h3>Averages</h3><table class="rect"><thead><tr><th></th><th class="num">Last 7 days</th><th class="num">Last 28 days</th></tr></thead><tbody>' +
+      line('Sleep', (r) => r.sleep, 'h', true) + line('Resting heart rate', (r) => r.rhr, 'bpm') + line('HRV', (r) => r.hrv, 'ms') + line('Active energy', (r) => r.energy, 'kcal', false, true) +
+      '</tbody></table><p class="sub small">Means over the days that have a value; days without one are left out. Sleep is what you typed on Today where you typed it, the watch otherwise. Active energy leaves today out while it is still adding up.</p>';
+    // workouts, last 14 days
+    const ws = [];
+    rows.slice(-14).forEach((r) => r.workouts.forEach((w) => ws.push(w)));
+    ws.sort((a, c) => c.start - a.start);
+    h += '<h3>Watch workouts, last 14 days</h3>' + (ws.length
+      ? '<div class="scroll"><table class="stack rwt"><thead><tr><th>Date</th><th>Type</th><th class="num">Minutes</th><th class="num">kcal</th></tr></thead><tbody>' + ws.map((w) =>
+        '<tr><td data-l="Date">' + esc(dm(P.dayKey(new Date(w.start)))) + ' ' + esc(P.hhmm ? P.hhmm(w.start) : '') + '</td><td data-l="Type">' + esc(w.type) + '</td><td class="num" data-l="Minutes">' + w.min + '</td><td class="num" data-l="kcal">' + (w.kcal == null ? '–' : w.kcal) + '</td></tr>').join('') + '</tbody></table></div>'
+      : '<p class="sub">No watch workouts in the last 14 days.</p>');
+    const last = P.health.last();
+    if (last) h += '<p class="src">From the watch via the Plateful health shortcut; newest data ' + esc(dm(P.dayKey(last))) + ' ' + esc(P.hhmm ? P.hhmm(last.getTime()) : '') + '.</p>';
+    return h;
+  }
+
   function render() {
     if (!root) return;
     dirty = false;
     CH.length = 0;
+    CHD.length = 0;
     const b = blk();
     if (!b) {
       root.innerHTML = '<div class="band"><div class="in">' + P.noProgram('sub') + '</div></div>';
@@ -632,6 +735,8 @@
     h += '<section class="band"><div class="in"><h2>Weekly volume</h2><p class="sub">Hard sets done by muscle group, against the plan, week by week.</p><div id="pg-vol">' + volHtml(b, V, Math.min(V.weeks.length, Math.max(1, volWeek)) - 1) + '</div></div></section>';
     // body and food
     h += '<section class="band alt"><div class="in"><h2>Body and food</h2>' + bodyFood() + '</div></section>';
+    // recovery
+    h += '<section class="band"><div class="in"><h2>Recovery</h2><p class="sub">The last ' + RDAYS + ' days from your watch, and the sleep you typed on Today.</p>' + recovery() + '</div></section>';
     root.innerHTML = '<div class="pg">' + h + '</div>';
     state.V = V; state.b = b;
   }
@@ -646,6 +751,16 @@
     el.addEventListener('click', (e) => {
       const vb = e.target.closest('[data-vw]');
       if (vb && state.V) { volWeek = +vb.dataset.vw + 1; P.$('#pg-vol', el).innerHTML = volHtml(state.b, state.V, volWeek - 1); const f = P.$('[data-vw="' + (volWeek - 1) + '"]', el); if (f) f.focus(); return; }
+      const dsv = e.target.closest('svg.dch');
+      if (dsv) {
+        const pts = CHD[+dsv.dataset.dch], out = dsv.parentNode.querySelector('.pt');
+        if (!pts || !out) return;
+        const r = dsv.getBoundingClientRect(), vx = (e.clientX - r.left) / r.width * 340;
+        let best = null, bd = Infinity;
+        pts.forEach((p) => { const d = Math.abs(p.x - vx); if (d < bd) { bd = d; best = p; } });
+        if (best) out.textContent = best.tip;
+        return;
+      }
       const svg = e.target.closest('svg.ch');
       if (svg) {
         const pts = CH[+svg.dataset.ch];
@@ -666,6 +781,7 @@
     el.addEventListener('toggle', (e) => { if (e.target.classList && e.target.classList.contains('lc-more')) moreOpen = e.target.open; }, true);
     P.store.on('log/', schedule);
     P.store.on('days/', schedule);
+    P.store.on('health/', schedule);
     P.store.on('program/', schedule);
     P.store.ready.then(schedule);
   }

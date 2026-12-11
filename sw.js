@@ -2,7 +2,7 @@
    App files: cache-first, refreshed in the background. Google Fonts and the pinned exercise photos on jsDelivr:
    cached as they are used. api.github.com: never cached, never touched (sync goes straight to the network).
    Bump CACHE on every deploy, or phones keep the old copy. */
-const CACHE = 'plateful-v5';
+const CACHE = 'plateful-v6';
 const RUNTIME = 'plateful-fonts';
 const APP = [
   './',
@@ -24,6 +24,8 @@ const APP = [
   './js/notes.js',
   './js/program.js',
   './js/history.js',
+  './js/health.js',
+  './help/watch-shortcut.md',
   './js/library.js',
   './js/today.js',
   './js/train.js',

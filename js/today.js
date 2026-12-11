@@ -92,13 +92,30 @@
   /* ---------------- last night ---------------- */
   let wakes = 0;
   let sleepTimer = null;
+  /* typed sleep always wins. Without it, a watch night pre-fills the inputs (not saved); typing or +/− saves it
+     as typed, like any entry */
   function renderSleep() {
-    const d = dayFile(P.dayKey());
+    const k = P.dayKey();
+    const d = dayFile(k);
     const s = d && isObj(d.sleep) ? d.sleep : null;
-    if (!focused('td-h') && !sleepTimer) $('td-h').value = s && s.h != null && isFinite(parseNum(s.h)) ? String(parseNum(s.h)) : '';
-    if (!sleepTimer) wakes = s && isFinite(parseInt(s.wakes, 10)) ? Math.max(0, parseInt(s.wakes, 10)) : 0;
+    const n = !s && P.health ? P.health.night(k) : null;
+    const w = n && n.h != null ? n : null;
+    if (!focused('td-h') && !sleepTimer) $('td-h').value = s ? (s.h != null && isFinite(parseNum(s.h)) ? String(parseNum(s.h)) : '') : w ? String(w.h) : '';
+    if (!sleepTimer) wakes = s ? (isFinite(parseInt(s.wakes, 10)) ? Math.max(0, parseInt(s.wakes, 10)) : 0) : w ? w.wakes : 0;
     $('td-w').textContent = String(wakes);
     $('td-wm').disabled = wakes <= 0;
+    const wl = $('td-watch');
+    if (w) wl.textContent = 'From your watch: ' + fmt1(w.h) + ' h asleep, ' + w.wakes + (w.wakes === 1 ? ' wake-up' : ' wake-ups') + ' of ' + Math.round(P.health.WAKE_MIN_MS / 60000) + '+ min. Change it if it\'s wrong.';
+    else if (n && n.inBed != null) wl.textContent = 'Your watch has ' + fmt1(n.inBed) + ' h in bed but no sleep stages. Type your hours.';
+    else wl.textContent = '';
+    wl.hidden = !wl.textContent;
+    const last = P.health ? P.health.last() : null;
+    $('td-wlast').textContent = last ? 'Watch data from ' + watchTime(last) : 'No watch data yet. To set it up: Settings (the gear, top right) → Watch data.';
+  }
+  function watchTime(t) {
+    const hm = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
+    const k = P.dayKey(t), today = P.dayKey();
+    return k === today ? hm : k === shift(today, -1) ? 'yesterday ' + hm : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + hm;
   }
   function saveSleep() {
     clearTimeout(sleepTimer); sleepTimer = null;
@@ -295,8 +312,10 @@
       '<section class="td-card"><h3>Last night</h3>' +
       '<div class="td-sl"><label class="f">Hours slept<input id="td-h" type="number" inputmode="decimal" step="0.5" min="0" max="24" placeholder="e.g. 6.5"></label>' +
       '<div class="f"><span id="td-wl">Times woken</span><div class="td-step" role="group" aria-labelledby="td-wl"><button type="button" id="td-wm" aria-label="One fewer">−</button><output id="td-w" aria-live="polite">0</output><button type="button" id="td-wp" aria-label="One more">+</button></div></div></div>' +
+      '<p class="td-watch" id="td-watch" hidden></p>' +
       '<p class="ss td-st" id="td-sls" role="status"></p>' +
-      '<p class="td-hint">Under 5 hours, or woken 3 or more times, makes today a short day.</p></section>' +
+      '<p class="td-hint">Under 5 hours, or woken 3 or more times, makes today a short day.</p>' +
+      '<div class="td-wrow"><a class="nb td-link" id="td-getw" href="' + P.esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a><span class="td-wlast" id="td-wlast"></span></div></section>' +
       '<section class="td-card" id="td-morn" hidden><div class="td-mh"><h3 id="td-mt">Morning</h3><span class="td-mc" id="td-mcount"></span></div>' +
       '<p class="sub td-msub" id="td-msub"></p>' +
       '<button type="button" class="td-rough" id="td-rough" aria-pressed="false">Rough morning</button>' +
@@ -324,6 +343,8 @@
 
     const later = () => { if (P.currentTab() === 'today') render(); };
     P.store.on('days/', later);
+    P.store.on('health/', later);
+    $('td-getw').addEventListener('click', () => { if (P.health) P.health.requested(); });
     P.store.on('log/', () => { if (P.currentTab() === 'today') renderNext(); });
     P.store.on('profile.json', () => { if (P.currentTab() === 'today') renderFood(); });
     P.program.onChange(later);

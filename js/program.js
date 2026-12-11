@@ -106,12 +106,15 @@
     return P.store.put(path, f, 'done w' + wk + '-' + sid);
   }
 
-  /* a short day: that day's sleep under 5 h, or woken 3+ times */
+  /* a short day: that day's sleep under 5 h, or woken 3+ times. Typed sleep (days/…json) always wins; without
+     it, the watch night (P.health) decides */
   function shortDay(dayKey) {
-    const d = P.store.get(P.dayPath(dayKey || P.dayKey()));
-    const s = d && d.sleep;
+    const k = dayKey || P.dayKey();
+    const d = P.store.get(P.dayPath(k));
+    let s = d && d.sleep;
+    if (!s || typeof s !== 'object') s = P.health ? P.health.night(k) : null;
     if (!s || typeof s !== 'object') return false;
-    const h = parseFloat(s.h);
+    const h = s.h == null || s.h === '' ? NaN : parseFloat(s.h);
     const w = parseInt(s.wakes, 10);
     return (isFinite(h) && h < 5) || (isFinite(w) && w >= 3);
   }

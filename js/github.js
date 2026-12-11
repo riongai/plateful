@@ -95,7 +95,8 @@
     const want = [];
     const seen = new Set();
     (tree.tree || []).forEach((t) => {
-      if (t.type !== 'blob' || !/\.(json|md)$/.test(t.path)) return;
+      /* JSON and markdown, plus the watch Shortcut's text files (health/…/*.txt, read-only in the app) */
+      if (t.type !== 'blob' || !(/\.(json|md)$/.test(t.path) || /^health\/.+\.txt$/.test(t.path))) return;
       seen.add(t.path);
       if (!known || known[t.path] !== t.sha) want.push(t);
     });

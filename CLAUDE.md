@@ -45,6 +45,8 @@ health details or notes. All of that lives in the private data repo (`riongai/pl
 | `js/notes.js` | data | The plan page's database interface over the store |
 | `js/program.js` | data | Current block, week, queue, short day |
 | `js/history.js` | data | Every logged set across blocks and the old log, normalised |
+| `js/health.js` | data | Apple Watch data from the "Plateful health" shortcut (`P.health`, below) |
+| `help/watch-shortcut.md` | Settings | The shortcut's recipe, shown in Settings → Watch data → Setup steps (fetched, precached). **It must match the parser in `js/health.js`**: change both together |
 | `js/train.js` | Train | The plan page's session sheet, ported |
 | `js/library.js` | Library | Search, exercise sheet, name → entry lookup |
 | `js/food.js` | Food | Macro Ledger, ported |
@@ -55,7 +57,7 @@ health details or notes. All of that lives in the private data repo (`riongai/pl
 | `sw.js`, `manifest.webmanifest`, `icons/` | shell | PWA |
 
 Script order: `core.js`, `data/*.js`, `store.js`, `github.js`, (`memory.js` in tests), `notes.js`,
-`program.js`, `history.js`, `library.js`, then the tab modules, then `boot` in `core.js` runs on
+`program.js`, `history.js`, `health.js`, `library.js`, then the tab modules, then `boot` in `core.js` runs on
 `DOMContentLoaded`. Classic scripts (not ES modules), each wrapped in an IIFE, registering on `window.P`.
 
 ## `P` core
@@ -76,7 +78,7 @@ Script order: `core.js`, `data/*.js`, `store.js`, `github.js`, (`memory.js` in t
 
 ## `P.store`: local-first files
 
-Everything the app reads or writes is a file of the data repo, as JSON (`.json`) or text (`.md`). The store
+Everything the app reads or writes is a file of the data repo, as JSON (`.json`) or text (`.md`, and the watch shortcut's `health/…/*.txt`). The store
 keeps a mirror in IndexedDB (database `plateful`, or `plateful-test` in tests) with, per path: `data`, `sha`
 (remote blob), `base` (the last synced content), `dirty` (bool).
 
@@ -166,7 +168,59 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
   first. With no docs, the first.
   `P.program.done(wk, sid)` → `put` `done: Date.now()` in that session's file. `P.program.onChange(fn)` fires when
   `program/` changes.
-- `P.program.shortDay(dayKey)`: true if that day's `sleep` says under 5 h or woken 3+ times.
+- `P.program.shortDay(dayKey)`: true if that day's `sleep` says under 5 h or woken 3+ times. Typed sleep (the day
+  file's `sleep`) always wins, both ways; without it the watch night (`P.health.night`) decides. Today's banner and
+  Train follow it (both re-check on `days/` and `health/`).
+
+## `P.health`: Apple Watch data
+
+An iPhone shortcut ("Plateful health", recipe in `help/watch-shortcut.md`) PUTs one file per run straight to the
+data repo: `health/YYYY-MM/YYYY-MM-DD-HHmmss.txt`, named by the run's local time. Read-only in the app. Text, one
+record per line, fields split by `|`:
+
+```
+plateful-health 1
+sleep|<start ISO 8601>|<end ISO>|<value: Core, Deep, REM, Awake, In Bed, Asleep, "Asleep Core"…>
+hrv|<start>|<value, "42" or "42 ms">
+rhr|<start>|<value, "58" or "58 count/min">
+energy|<day start>|<value>|<unit: kcal, kJ or empty>      grouped by day; today's grows across runs
+workout|<start>|<end>|<type>|<energy, optional, may carry a unit>
+```
+
+- **Tolerant parser:** blank, unknown and malformed lines are skipped; the header is optional; lines in any order;
+  an empty file (a run while the phone was locked) is fine. A number is the first number in its field; a comma
+  between a digit and exactly three digits is a thousands separator (`1,234`, `12,345.6`), any other comma a
+  decimal point (`42,5`). kJ → kcal ÷ 4.184. Times: ISO 8601 with an offset (`+08:00` or `+0800`, `T` or a space).
+- **Merge:** runs overlap (each covers 2–3 days), so records are deduplicated over all files by key: sleep
+  `start|end|value`, hrv/rhr `kind|start`, energy the local day of its start (`P.dayKey`), workout `start`. The
+  newest file (by name) wins, except energy: the day's highest value stays, since a day's active energy only grows
+  and a run's oldest grouped day is often partial (its sample may start at the run's window, not midnight).
+- `P.health.night(dayKey)` → `{h, wakes, deep, rem, core, awakeMin, inBed, from: 'watch'}` or `null`. The night of
+  day D is the sleep samples starting in [D-1 18:00, D 12:00) local (a 15:00 nap is in no night). Asleep = value
+  matches `/core|deep|rem|asleep|light/i` and not `/awake|in ?bed/i`; `h` = hours of the union of asleep
+  intervals, 1 decimal (the iPhone's own estimate overlapping the watch's stages isn't counted twice). `wakes` =
+  gaps between the merged intervals of at least `WAKE_MIN_MS` (10 min: the watch records short awakenings; "woken 3+ times" means ones the user remembers) and at most `WAKE_MAX_MS` (3 h); a longer
+  gap is two sleeps. Stage minutes are display only. Only In Bed samples → `h` and `wakes` null, `inBed` set:
+  nothing pre-fills.
+- `P.health.day(dayKey)` → `{hrv, rhr, energy, workouts: [{start, end, type, min, kcal}]}`: HRV and resting HR are
+  the day's mean, energy the day's kcal (its one merged record), `null` when missing.
+- `P.health.last()` → the newest non-empty file's time (from its name); `nights()` → days with a watch night;
+  `has()`; `on(fn)` (= `P.store.on('health/', fn)`); `requested()`: the "Get watch data" link
+  (`shortcuts://run-shortcut?name=Plateful%20health`) calls it, and when the app is visible again within 10 min it
+  pulls after 1.5 s and 8 s.
+- **Today, Last night:** typed sleep always wins. Without it, a watch night pre-fills the inputs (not saved) with
+  "From your watch: 6.2 h asleep, 2 wake-ups of 10+ min. Change it if it's wrong."; typing or +/− saves it as
+  typed. Under it: the Get watch data link and "Watch data from 10:02" or "No watch data yet" with where to set it up.
+- **Progress, Recovery:** the last 28 days, one small chart each: sleep hours (bars; typed solid, watch outlined),
+  resting HR, HRV (daily mean), active energy; tap a day for its value and source. Then 7-day and 28-day means
+  as plain numbers with the count of days behind each, and the watch's workouts of the last 14 days. No judgement
+  words, no good/bad colours, no readiness score. Without watch data: "No watch data yet. Set up the shortcut…".
+- **Settings → Watch data:** newest file time, nights on the phone, Setup steps (the recipe in a sheet), Get
+  watch data.
+- Test fixture: `../tests/fixtures/health-sample.json` (`--extra`), made-up numbers only: overlapping runs, an empty
+  run, malformed lines, stages with an In Bed sample, a nap, a 1 h 40 min gap, 2-min blips, 6- and 8-min gaps (not wake-ups) and an exact 10-min one (a wake-up), a 4 h gap,
+  kJ, `42 ms`, comma numbers, and energy partials (a newer run's smaller value, a 21:00-start group) that must
+  not lower or add to a day.
 
 ## `P.history`
 
@@ -189,6 +243,7 @@ days/YYYY-MM/YYYY-MM-DD.json  {food: [{id, name, qty, kcal, p, c, f, s, at}], dr
 foods/custom.json             {items: [...]}     foods/recent.json {items: [...]}
 library/custom.json           {items: [...]}     the user's own exercises
 cards/*.md, reviews/*.md      read-only
+health/YYYY-MM/YYYY-MM-DD-HHmmss.txt   the watch shortcut's runs (format under P.health), read-only
 ```
 
 ## Testing

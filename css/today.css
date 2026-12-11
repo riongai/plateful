@@ -91,3 +91,7 @@
   .td-card{padding:12px}
   .td-how,.td-cue{margin-left:0}
 }
+/* watch data: the pre-fill line, the "Get watch data" link and when the newest data came */
+.td-watch{font-size:14px;color:var(--ink);border-left:3px solid var(--line);padding-left:8px}
+.td-wrow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-top:4px}
+.td-wlast{font-size:13px;color:var(--mut);overflow-wrap:anywhere}
