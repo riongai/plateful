@@ -140,7 +140,18 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
 
 - `P.program.block` (from `program/current.json` → `program/blocks/<id>.json`; see that file for the shape:
   `sessions[]` = the page's `S`, `weeks[]` = `W` plus `start`, `volume[]`, `handback[]`, `morning[]`,
-  `morningChanges[]`, `prose{}`, `warmups`, `queue`).
+  `morningChanges[]`, `prose{}`, `warmups`, `queue`, `days`).
+- **Weeks can have their own `queue` and `days`** (week 1 of the December block has six sessions,
+  weeks 2–4 have five, with Full C replacing Upper C and Lower C). `weeks[i].queue` lists session ids,
+  `weeks[i].days` the day label for each; without them a week uses the block's `queue` and `days`. A week queue
+  with an unknown id, or `days` whose length isn't the queue's, gets the block refused like bad ids.
+  `P.program.queue(wk?)` and `P.program.days(wk?)` give them (default: this week). Train shows the selected
+  week's queue plus any other session with docs that week; Today's "x of N" and Progress's sessions target and
+  planned volume use the week's queue. Sessions themselves are never removed from `sessions[]`: old docs point
+  at them. For a session not in an earlier week's queue, Train's "Week N" line, advice and swap carry-over come
+  from the same exercise by name in that week (Full C in week 2 reads week 1's Upper C / Lower C).
+- `handback[]` entries may have `also: [{sid, n}]`: more slots holding the same lift (the RDL is `lower-c` 1 in
+  week 1 and `full-c` 1 from week 2). Progress takes the best over all of them.
 - A block whose session ids aren't `a-z0-9-` words, whose exercise `n` isn't alphanumeric, or whose weeks aren't
   numbered 1..n is refused (not loaded): those ids become doc ids, file names and selectors.
   `P.program.problem()` is then `'refused'` and every tab says so through `P.noProgram(cls)` (core.js), which
@@ -148,9 +159,11 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
   phone yet" when there really is none. All block text is
   escaped when shown; prose fields (`<b>`/`<i>` only) go through `P.prose`.
 - `P.program.week(date?)`: 1..weeks from the block's week `start` dates.
-- `P.program.next()`: the next session in the queue, from the log (not the device): the session with the
-  newest activity (doc `at`, or the file's `done`, so Done on a session with nothing logged still advances); if
-  its file has `done` or it was last touched before today, the one after it; with no docs, the first.
+- `P.program.next()`: the next session in this week's queue, from the log (not the device): the session with
+  the newest activity in any session (doc `at`, or the file's `done`, so Done on a session with nothing logged
+  still advances). If it is in this week's queue: when its file has `done` or it was last touched before today,
+  the one after it, else it. If it isn't (Upper C on Saturday of week 1, then Monday of week 2): the queue's
+  first. With no docs, the first.
   `P.program.done(wk, sid)` → `put` `done: Date.now()` in that session's file. `P.program.onChange(fn)` fires when
   `program/` changes.
 - `P.program.shortDay(dayKey)`: true if that day's `sleep` says under 5 h or woken 3+ times.

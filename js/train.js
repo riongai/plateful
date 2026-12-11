@@ -6,8 +6,8 @@
   'use strict';
   const P = window.P;
 
-  /* block data: the page's S, W, DAYS, from app-data/program/blocks/<id>.json */
-  let B = null, S = [], W = [], DAYS = [], SHORT = false;
+  /* block data: the page's S and W (DAYS is now per week: P.program.days(wk)), from app-data/program/blocks/<id>.json */
+  let B = null, S = [], W = [], SHORT = false;
   let root = null, built = false;
   const $ = (id) => document.getElementById(id);
   let wk = 1, next = 0, cur = -1;
@@ -77,13 +77,40 @@
     if (rs.length < need) return { c: 'hold', t: 'Only ' + rs.length + ' of ' + need + ' sets logged: stay at this weight.' };
     return { c: 'hold', t: 'In range: same weight, aim for more reps.' };
   }
+  /* App: weeks can have their own queue (five sessions from week 2). In an earlier week whose queue had this
+     session, the page's rule: the same slot. In one that didn't (Full C in week 2 looking at week 1), the same
+     exercise by name, from whichever session it was logged in that week. */
+  const inQ = (w, sid) => P.program.queue(w).includes(sid);
+  const docName = (d) => { if (vOf(d) === 'x' || str(d.name)) return str(d.name); const x = eff(exOf(d), vOf(d), ''); return x ? x.name : ''; };
+  function byNameIn(w, keep) {
+    let best = null;
+    Object.keys(notes).forEach((id) => { const d = notes[id]; if (+d.wk === w && exOf(d) && keep(d) && (!best || (+d.at || 0) > (+best.at || 0))) best = d; });
+    return best;
+  }
   /* latest earlier week of the same lift done the same way, with reps logged */
   function prevFor(m, v, name) {
-    for (let w = m.wk - 1; w >= 1; w--) { const d = notes[nkey(w, m.sid, m.n)]; if (d && vOf(d) === v && (v !== 'x' || low(d.name) === low(name)) && setsOf(d).some((s) => s.r)) return { w: w, d: d }; }
+    /* only a session that some earlier week didn't have (Full C) takes over other sessions' lifts; the rest keep
+       the page's rule exactly */
+    let fresh = false; for (let w = 1; w < m.wk; w++) if (!inQ(w, m.sid)) fresh = true;
+    for (let w = m.wk - 1; w >= 1; w--) {
+      if (!inQ(w, m.sid)) { const d = byNameIn(w, (x) => low(docName(x)) === low(name) && setsOf(x).some((s) => s.r)); if (d) return { w: w, d: d, other: d.sid !== m.sid }; continue; }
+      const d = notes[nkey(w, m.sid, m.n)]; if (d && vOf(d) === v && (v !== 'x' || low(d.name) === low(name)) && setsOf(d).some((s) => s.r)) return { w: w, d: d };
+      /* not in its own slot that week, but logged by name in a session outside that week's queue (Full C's lifts
+         logged on the page's Upper C / Lower C rows) */
+      if (!d && fresh) { const o = byNameIn(w, (x) => !inQ(w, x.sid) && low(docName(x)) === low(name) && setsOf(x).some((s) => s.r)); if (o) return { w: w, d: o, other: true }; }
+    }
     return null;
   }
-  /* a swap carries forward: the latest earlier week decides */
-  function inheritedV(m) { for (let w = m.wk - 1; w >= 1; w--) { const d = notes[nkey(w, m.sid, m.n)]; if (d) return { v: vOf(d), name: str(d.name) }; } return { v: 'main', name: '' }; }
+  /* a swap carries forward: the latest earlier week decides (in a week without this session: the same planned
+     exercise, with the same swap list, wherever it sat that week) */
+  function inheritedV(m) {
+    const e = exOf(m), alts = JSON.stringify((e && e.alts) || []);
+    for (let w = m.wk - 1; w >= 1; w--) {
+      const d = inQ(w, m.sid) ? notes[nkey(w, m.sid, m.n)] : e && byNameIn(w, (x) => { const xe = exOf(x); return xe.name === e.name && JSON.stringify(xe.alts || []) === alts; });
+      if (d) return { v: vOf(d), name: str(d.name) };
+    }
+    return { v: 'main', name: '' };
+  }
   function varOf(k) {
     const m = meta[k], e = exOf(m); if (!e) return { v: 'main', name: '' };
     const p = pend[k], d = notes[k];
@@ -132,9 +159,10 @@
     const tr = document.querySelector('#rows tr.lg[data-k="' + k + '"]'); if (!tr) return;
     const m = meta[k], v = tr.dataset.v, u = tr.dataset.u, xn = document.querySelector('#rows .xn[data-k="' + k + '"]');
     const x = eff(exOf(m), v, xn ? xn.value : varOf(k).name), prev = prevFor(m, v, x.name), off = dbState !== 'on' || ro || !loaded;
-    const up = prev ? advice(x, setsOf(prev.d), planned(x, prev.w), u) : '';
+    const up = prev ? advice(x, setsOf(prev.d), planned(prev.other ? exOf(prev.d) : x, prev.w), u) : '';
     const L = $('l-' + k);
-    if (prev) L.innerHTML = '<b>Week ' + prev.w + ':</b> ' + esc(setsText(setsOf(prev.d), uOf(prev.d))) + (up ? '<span class="adv ' + up.c + '">' + esc(up.t) + '</span>' : '') + (str(prev.d.text) ? '<span class="pn">' + esc(str(prev.d.text)) + '</span>' : '');
+    const ps0 = prev && prev.other ? S.find((z) => z.id === prev.d.sid) : null;
+    if (prev) L.innerHTML = '<b>Week ' + prev.w + (ps0 ? '</b> <span class="hsrc">(' + esc(ps0.name) + '):</span> ' : ':</b> ') + esc(setsText(setsOf(prev.d), uOf(prev.d))) + (up ? '<span class="adv ' + up.c + '">' + esc(up.t) + '</span>' : '') + (str(prev.d.text) ? '<span class="pn">' + esc(str(prev.d.text)) + '</span>' : '');
     else {
       const h = histFor(k, m, x.name);
       if (h) L.innerHTML = '<b>Last time</b> <span class="hsrc">(' + esc(histLabel(h, x.name)) + '):</span> ' + esc(setsText(h.sets.map((s) => ({ kg: s.w, r: s.r })), (h.sets[0] && h.sets[0].u) || 'kg')) + (h.text ? '<span class="pn">' + esc(h.text) + '</span>' : '');
@@ -191,6 +219,7 @@
   function refresh() {
     if (!S.length || !$('rows')) return;
     const nn = nextIdx(); if (nn !== next) { next = nn; plates(); doneLabel(); }
+    else if (visKey !== wk + ':' + visible().join(',')) plates();
     document.querySelectorAll('#rows tr.lg').forEach((tr) => {
       const k = tr.dataset.k;
       if (!(pend[k] || busy[k] || rowFocused(k)) && (varOf(k).v !== tr.dataset.v || rowU(k) !== tr.dataset.u)) swapRows(k);
@@ -244,19 +273,39 @@
 
   /* ---- plates, weeks, the sheet ---- */
   function nextIdx() { const id = P.program.next(); const i = S.findIndex((s) => s.id === id); return i < 0 ? 0 : i; }
+  /* App: the selected week's sessions: its queue, then any other session with sets logged that week (the
+     fallback of logging Full C on the page's Upper C / Lower C rows), so nothing logged is ever hidden */
+  function visible(w) {
+    const q = P.program.queue(w || wk), out = [];
+    q.forEach((id) => { const i = S.findIndex((s) => s.id === id); if (i >= 0 && !out.includes(i)) out.push(i); });
+    const logged = new Set(); Object.keys(notes).forEach((id) => { const d = notes[id]; if (d && +d.wk === (w || wk)) logged.add(d.sid); });
+    S.forEach((s, i) => { if (!out.includes(i) && logged.has(s.id)) out.push(i); });
+    return out;
+  }
+  const inWeek = (i) => P.program.queue(wk).includes(S[i] && S[i].id);
+  function dayOf(i) { const q = P.program.queue(wk), j = q.indexOf(S[i] && S[i].id); return j < 0 ? '' : P.program.days(wk)[j] || ''; }
+  /* keep the open session one the selected week shows: else the next session, else the week's first */
+  function fitCur() { if (!loaded) return; const v = visible(); if (!v.includes(cur)) cur = v.includes(next) ? next : v[0] != null ? v[0] : 0; }
+  let visKey = '';
   function plate(i) {
-    const s = S[i];
-    return '<button class="plate" type="button" data-i="' + i + '" aria-pressed="' + (i === cur) + '"><b>' + esc(s.name) + '</b><small>' + esc(s.tag) + '</small><i class="' + (i === next ? 'nx' : '') + '">' + esc(DAYS[i] || '') + (i === next ? ' · next up' : '') + '</i></button>';
+    const s = S[i], d = inWeek(i) ? dayOf(i) : 'logged'; // not in this week's queue: shown because it has sets that week
+    return '<button class="plate" type="button" data-i="' + i + '" aria-pressed="' + (i === cur) + '"><b>' + esc(s.name) + '</b><small>' + esc(s.tag) + '</small><i class="' + (i === next ? 'nx' : '') + '">' + esc(d) + (i === next ? (d ? ' · ' : '') + 'next up' : '') + '</i></button>';
   }
   function plates() {
-    const idx = S.map((_, i) => i);
-    $('pu').innerHTML = idx.filter((i) => i % 2 === 0).map(plate).join('');
-    $('pl').innerHTML = idx.filter((i) => i % 2 === 1).map(plate).join('');
+    const idx = visible();
+    visKey = wk + ':' + idx.join(',');
+    const grp = (i) => (/^upper(-|$)/.test(S[i].id) ? 'u' : /^lower(-|$)/.test(S[i].id) ? 'l' : 'f');
+    const fill = (id, g) => { const h = idx.filter((i) => grp(i) === g).map(plate).join(''); $(id).innerHTML = h; $(id).parentNode.hidden = !h; };
+    fill('pu', 'u'); fill('pl', 'l'); fill('pf', 'f');
+    const fs = idx.filter((i) => grp(i) === 'f');
+    $('pf-l').textContent = fs.length && fs.every((i) => /full/i.test(S[i].tag || '')) ? 'Full-body day' : 'Other days';
   }
   function weeks() {
     $('weeks').innerHTML = W.map((w) => '<button type="button" data-w="' + w.n + '" aria-pressed="' + (w.n === wk) + '">Week ' + esc(w.n) + ' · ' + esc(w.t) + '<span>' + esc(w.d) + '</span></button>').join('');
   }
-  function doneLabel() { const b = $('done'); if (b && S.length) b.textContent = 'Done: next up is ' + S[(cur + 1) % S.length].name; }
+  /* after this one, in the selected week's queue (its first if this session isn't in it) */
+  function afterCur() { const q = P.program.queue(wk), j = q.indexOf(S[cur].id), id = q[j < 0 ? 0 : (j + 1) % q.length]; const i = S.findIndex((s) => s.id === id); return i < 0 ? (cur + 1) % S.length : i; }
+  function doneLabel() { const b = $('done'); if (b && S.length) b.textContent = 'Done: next up is ' + S[afterCur()].name; }
   function shortBanner() {
     const el = $('shortday'); if (!el) return;
     el.hidden = !SHORT;
@@ -267,7 +316,8 @@
     const s = S[cur], w = W[wk - 1], sh = s.short;
     SHORT = wk === P.program.week() && P.program.shortDay(P.dayKey());
     $('sname').textContent = s.name + ': ' + s.tag;
-    $('smeta').innerHTML = '<b>' + esc(s.time) + '</b> · short day: ' + esc(sh.join(', ')) + ' (about 30 min) · ' + esc(DAYS[cur] || '') + ' · week ' + wk + ', ' + esc(w.d);
+    const dy = inWeek(cur) ? dayOf(cur) : 'not in week ' + wk + '\'s plan, shown because it has sets logged';
+    $('smeta').innerHTML = '<b>' + esc(s.time) + '</b> · short day: ' + esc(sh.join(', ')) + ' (about 30 min) · ' + (dy ? esc(dy) + ' · ' : '') + 'week ' + wk + ', ' + esc(w.d);
     $('swarm').textContent = s.warm;
     shortBanner();
     $('rows').innerHTML = s.ex.map(exRows).join('');
@@ -275,7 +325,7 @@
     doneLabel();
     $('done').disabled = !loaded;
   }
-  function render() { if (!S.length) return; plates(); weeks(); sheet(); }
+  function render() { if (!S.length) return; fitCur(); plates(); weeks(); sheet(); }
   const wkQ = () => (wk !== P.program.week() ? '?w=' + wk : '');
   const setRoute = () => P.go('#/train/' + S[cur].id + wkQ(), { replace: true });
 
@@ -285,8 +335,8 @@
     if (b === B && S.length) return true;
     flushAll();
     B = b;
-    if (!b) { S = []; W = []; DAYS = []; empty(); return false; }
-    S = b.sessions; W = b.weeks; DAYS = b.days || [];
+    if (!b) { S = []; W = []; empty(); return false; }
+    S = b.sessions; W = b.weeks;
     wk = Math.min(Math.max(1, wk || 1), W.length);
     if (!built) wk = P.program.week();
     next = nextIdx();
@@ -402,7 +452,7 @@
     el.innerHTML =
       '<div id="tr-empty" class="band"><div class="in"><h2>Loading the program…</h2></div></div>' +
       '<div id="tr-main" hidden>' +
-      '<div class="band top trtop"><div class="in"><div class="bars" id="plates"><div><p class="bl">Upper days</p><nav class="bar" id="pu" aria-label="Upper sessions"></nav></div><div><p class="bl">Lower days</p><nav class="bar" id="pl" aria-label="Lower sessions"></nav></div></div></div></div>' +
+      '<div class="band top trtop"><div class="in"><div class="bars" id="plates"><div><p class="bl">Upper days</p><nav class="bar" id="pu" aria-label="Upper sessions"></nav></div><div><p class="bl">Lower days</p><nav class="bar" id="pl" aria-label="Lower sessions"></nav></div><div hidden><p class="bl" id="pf-l">Full-body day</p><nav class="bar" id="pf" aria-label="Other sessions"></nav></div></div></div></div>' +
       '<section class="band" id="sheet"><div class="in">' +
       '<div class="weeks" id="weeks" aria-label="Week"></div>' +
       '<p class="shortday" id="shortday" role="status" hidden></p>' +
@@ -414,7 +464,7 @@
       '</div></section></div><datalist id="tr-libnames"></datalist>';
 
     $('plates').addEventListener('click', (e) => { const b = e.target.closest('.plate'); if (!b) return; cur = +b.dataset.i; setRoute(); render(); });
-    $('weeks').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; wk = +b.dataset.w; setRoute(); render(); });
+    $('weeks').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; wk = +b.dataset.w; fitCur(); setRoute(); render(); });
     $('done').addEventListener('click', onDone);
     $('rows').addEventListener('click', (e) => {
       const xb = e.target.closest('.exn'); if (xb) { openExercise(xb.dataset.k); return; }
@@ -477,8 +527,11 @@
     db.collection('notes').onSnapshot((snap) => {
       if (!snap.metadata.fromCache) nstat('');
       const n = {}; snap.docs.forEach((d) => { const v = d.data(); if (v && typeof v === 'object') n[d.id] = v; });
+      const first = !loaded;
       notes = n; loaded = true;
-      if (B !== P.program.block && !(S.length && typing())) { if (useBlock()) render(); } else refresh();
+      if (B !== P.program.block && !(S.length && typing())) { if (useBlock()) render(); }
+      else if (first && S.length && !visible().includes(cur)) render(); // the week's sessions are known now
+      else refresh();
     }, (e) => { nstat(e && e.code === 'revoked' ? 'The log is unavailable right now.' : 'The log stopped updating. What\'s shown may be out of date.'); });
     /* a new block from the Coach: rebuild, but never under someone typing; wait until they leave the rows */
     let blockWait = false;
@@ -500,7 +553,8 @@
     const s = S[cur];
     try { await P.program.done(wk, s.id); } catch (e) { b.disabled = false; P.toast('Couldn\'t save Done on this phone. Try again.'); return; }
     P.store.flush();
-    next = nextIdx(); cur = next;
+    const after = afterCur();
+    next = nextIdx(); cur = visible().includes(next) ? next : after;
     setRoute(); render();
     const sh = $('sheet'); if (sh) sh.scrollIntoView({ behavior: 'smooth', block: 'start' });
     P.toast(s.name + ' done. Next up: ' + S[cur].name + '.');
@@ -517,7 +571,7 @@
       const qw = parseInt(args && args.query && args.query.w, 10);
       if (sid) { const i = S.findIndex((s) => s.id === sid); if (i >= 0 && i !== cur) { cur = i; changed = true; } }
       if (qw >= 1 && qw <= W.length && qw !== wk) { wk = qw; changed = true; }
-      if (changed) render();
+      if (changed) { const was = cur; fitCur(); if (cur !== was) setRoute(); render(); }
     },
     hide() { flushAll(); },
   });

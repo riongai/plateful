@@ -74,8 +74,22 @@
     });
     return { main: bm, alt: ba, text: (bm || ba || {}).t || '' };
   }
+  /* a hand-back lift can sit in more than one slot over the block (`also`: the RDL is Lower C 1 in week 1 and
+     Full C 1 from week 2): the best over all of them */
+  function slotsOf(h) { return [{ sid: h.sid, n: h.n }].concat(Array.isArray(h.also) ? h.also.filter((a) => a && a.sid && a.n != null) : []); }
+  function bestOver(b, notes, slots) {
+    const pick = (a, c) => (!a ? c : !c ? a : c.sc > a.sc ? c : a);
+    let main = null, alt = null;
+    slots.forEach((sl) => { const r = bestFor(b, notes, sl.sid, String(sl.n)); main = pick(main, r.main); alt = pick(alt, r.alt); });
+    return { main: main, alt: alt, text: (main || alt || {}).t || '' };
+  }
   function handback(b, notes) {
-    return (b.handback || []).map((h) => Object.assign({}, h, { best: bestFor(b, notes, h.sid, h.n) }));
+    return (b.handback || []).map((h) => Object.assign({}, h, { best: bestOver(b, notes, slotsOf(h)) }));
+  }
+  /* the week's queue (P.program.queue), as session objects */
+  function queueOf(b, wn) {
+    const q = P.program && P.program.queue ? P.program.queue(wn) : (b.queue || b.sessions.map((s) => s.id));
+    return q.map((id) => sessOf(b, id)).filter(Boolean);
   }
   /* the page's logLines: week, then session, then exercise order */
   function ordered(b, notes, keep) {
@@ -112,11 +126,13 @@
 
   /* sessions per week: a session counts once it has a hard set (a set with reps); short = only its short lifts */
   function consistency(b, notes) {
-    const out = b.weeks.map((w) => ({ w: w, s: b.sessions.map((s) => ({ s: s, ns: [], ids: [] })) }));
+    /* each week: its queue's sessions (the target), then any other session with a hard set that week */
+    const out = b.weeks.map((w) => { const q = queueOf(b, w.n); return { w: w, target: q.length, s: q.map((s) => ({ s: s, ns: [], ids: [] })) }; });
     Object.keys(notes).forEach((k) => {
-      const d = notes[k], wi = (+d.wk || 0) - 1, si = b.sessions.findIndex((s) => s.id === d.sid);
-      if (!out[wi] || si < 0 || !hardSets(d)) return;
-      const c = out[wi].s[si];
+      const d = notes[k], wi = (+d.wk || 0) - 1, s = sessOf(b, d.sid);
+      if (!out[wi] || !s || !hardSets(d)) return;
+      let c = out[wi].s.find((x) => x.s.id === s.id);
+      if (!c) { c = { s: s, ns: [], ids: [], extra: true }; out[wi].s.push(c); }
       if (!c.ns.includes(d.n)) c.ns.push(d.n);
       c.ids.push(k);
     });
@@ -128,6 +144,14 @@
     return out;
   }
 
+  /* "6" or "6 in week 1, 5 in weeks 2–4" */
+  function targetText(C) {
+    const runs = [];
+    C.forEach((wk) => { const r = runs[runs.length - 1]; if (r && r.t === wk.target) r.to = wk.w.n; else runs.push({ t: wk.target, from: wk.w.n, to: wk.w.n }); });
+    if (runs.length === 1) return String(runs[0].t);
+    return runs.map((r) => r.t + ' in week' + (r.from === r.to ? ' ' + r.from : 's ' + r.from + '–' + r.to)).join(', ');
+  }
+
   /* trainer summary: plain text */
   function summary(b, notes) {
     const cur = P.program.week();
@@ -135,10 +159,11 @@
     L.push(b.name || 'Training block');
     L.push(dmy(b.start) + ' – ' + dmy(b.end) + ' (' + b.weeks.length + ' weeks)');
     L.push('');
-    L.push('Sessions per week (target ' + b.sessions.length + ')');
-    consistency(b, notes).forEach((wk) => {
+    const C = consistency(b, notes);
+    L.push('Sessions per week (target ' + targetText(C) + ')');
+    C.forEach((wk) => {
       const n = wk.w.n;
-      L.push('Week ' + n + ' (' + wk.w.d + '): ' + (n > cur && !wk.done ? 'not started' : wk.done + ' of ' + b.sessions.length + (wk.short ? ', ' + wk.short + ' short' : '')));
+      L.push('Week ' + n + ' (' + wk.w.d + '): ' + (n > cur && !wk.done ? 'not started' : wk.done + ' of ' + wk.target + (wk.short ? ', ' + wk.short + ' short' : '')));
     });
     L.push('');
     L.push('Numbers to hand back (aims if sleep allows)');
@@ -472,7 +497,7 @@
     const weeks = b.weeks.map((w) => {
       const plan = {}, done = {}, ids = {};
       groups.forEach((g) => { plan[g.key] = 0; done[g.key] = 0; ids[g.key] = []; });
-      b.sessions.forEach((s) => s.ex.forEach((e) => { if (e.vg) plan[e.vg] += planned(e, w.n); }));
+      queueOf(b, w.n).forEach((s) => s.ex.forEach((e) => { if (e.vg) plan[e.vg] += planned(e, w.n); }));
       return { w: w, plan: plan, done: done, ids: ids, tp: Object.values(plan).reduce((a, c) => a + c, 0), td: 0 };
     });
     Object.keys(notes).forEach((k) => {
@@ -512,8 +537,8 @@
     const cur = P.program.week();
     return '<div class="cons">' + C.map((wk) => {
       const future = wk.w.n > cur && !wk.done;
-      return '<div class="cw"><p class="cwh"><b>Week ' + wk.w.n + '</b> <span>' + esc(wk.w.d) + '</span> <span class="cwn"' + ttl('Sessions with at least one set with reps, from the log') + '>' + (future ? 'not started' : wk.done + ' of ' + b.sessions.length + (wk.short ? ' · ' + wk.short + ' short' : '')) + '</span></p><div class="csr">' +
-        wk.s.map((c) => '<span class="cs' + (c.done ? ' on' : '') + (c.short ? ' sh' : '') + '"' + ttl(c.done ? c.ids.join(', ') + (c.short ? ' · short day: only ' + (c.s.short || []).join(', ') : '') : c.s.name + ': not logged') + '>' + esc(c.s.name) + (c.short ? '<small>short</small>' : '') + '</span>').join('') + '</div></div>';
+      return '<div class="cw"><p class="cwh"><b>Week ' + wk.w.n + '</b> <span>' + esc(wk.w.d) + '</span> <span class="cwn"' + ttl('Sessions with at least one set with reps, from the log') + '>' + (future ? 'not started' : wk.done + ' of ' + wk.target + (wk.short ? ' · ' + wk.short + ' short' : '')) + '</span></p><div class="csr">' +
+        wk.s.map((c) => '<span class="cs' + (c.done ? ' on' : '') + (c.short ? ' sh' : '') + '"' + ttl((c.done ? c.ids.join(', ') + (c.short ? ' · short day: only ' + (c.s.short || []).join(', ') : '') : c.s.name + ': not logged') + (c.extra ? ' · not in this week\'s plan, logged anyway' : '')) + '>' + esc(c.s.name) + (c.short ? '<small>short</small>' : '') + '</span>').join('') + '</div></div>';
     }).join('') + '</div>';
   }
 
@@ -580,13 +605,13 @@
     const cards = buildCards(b, notes);
     const F = flags(b, notes, cards);
     const wkNow = C[cur - 1], vNow = V.weeks[cur - 1];
-    let h = '<div class="band top pgtop"><div class="in"><h2>Progress</h2><p class="lede">Week <b>' + cur + '</b> of ' + b.weeks.length + ' · <b' + ttl('Sessions with a set logged this week') + '>' + (wkNow ? wkNow.done : 0) + ' of ' + b.sessions.length + '</b> sessions this week · <b' + ttl('Sets with reps entered this week, from the log') + '>' + (vNow ? vNow.td : 0) + '</b> of ' + (vNow ? vNow.tp : 0) + ' planned hard sets.</p></div></div>';
+    let h = '<div class="band top pgtop"><div class="in"><h2>Progress</h2><p class="lede">Week <b>' + cur + '</b> of ' + b.weeks.length + ' · <b' + ttl('Sessions with a set logged this week') + '>' + (wkNow ? wkNow.done : 0) + ' of ' + (wkNow ? wkNow.target : b.sessions.length) + '</b> sessions this week · <b' + ttl('Sets with reps entered this week, from the log') + '>' + (vNow ? vNow.td : 0) + '</b> of ' + (vNow ? vNow.tp : 0) + ' planned hard sets.</p></div></div>';
     // flags
     h += '<section class="band pgflags" aria-labelledby="pg-fl"><div class="in"><h2 id="pg-fl">Flags</h2>' +
       (F.length ? '<ul class="flags">' + F.map((f) => '<li class="' + (f.note ? 'fn' : '') + '"' + ttl(f.src) + '><span class="tag' + (f.note ? '' : ' n') + '">' + esc(f.k) + '</span> ' + f.t + ' <small class="fsrc">' + esc(f.src) + '</small></li>').join('') + '</ul>'
         : '<p class="sub">Nothing flagged: no stalled lift, no lift with two sets under its range, no note mentioning pain.</p>') + '</div></section>';
     // consistency
-    h += '<section class="band alt"><div class="in"><h2>Sessions each week</h2><p class="sub">Target ' + b.sessions.length + ' a week. A session counts once a set has reps; "short" means only its red-numbered lifts were logged.</p>' + consHtml(b, C) + '</div></section>';
+    h += '<section class="band alt"><div class="in"><h2>Sessions each week</h2><p class="sub">Target ' + esc(targetText(C)) + (/week/.test(targetText(C)) ? '' : ' a week') + '. A session counts once a set has reps; "short" means only its red-numbered lifts were logged.</p>' + consHtml(b, C) + '</div></section>';
     // hand-back
     const pr = b.prose && b.prose.handback ? b.prose.handback : {};
     h += '<section class="band"><div class="in"><h2>' + P.esc(pr.title || 'Numbers to hand back to the trainer') + '</h2><p class="sub">' + (P.prose ? P.prose(pr.sub || '') : esc(pr.sub || '')) + '</p>' +

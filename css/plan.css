@@ -100,3 +100,4 @@ td.mut{color:var(--mut)}
 .shr:focus-visible{outline:3px solid var(--red);outline-offset:2px}
 .sbtn{margin-top:12px}
 .sbtn .nb{margin-top:0}
+.wk p.wdays{font-size:13px;color:var(--mut);overflow-wrap:anywhere}

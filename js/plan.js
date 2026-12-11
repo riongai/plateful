@@ -30,12 +30,21 @@
     const pr = b.prose || {};
     const cur = P.program.week();
     const nx = P.program.next();
-    const days = b.days || [];
-    const q = (b.queue || b.sessions.map((s) => s.id)).map((sid, i) => {
+    /* every session in any week's queue, with the weeks it belongs to (weeks can have their own queue) */
+    const qs = b.weeks.map((w) => P.program.queue(w.n));
+    const order = [];
+    qs.forEach((q) => q.forEach((sid) => { if (!order.includes(sid)) order.push(sid); }));
+    const nowQ = qs[cur - 1] || [];
+    const span = (ns) => { const r = []; ns.forEach((n) => { const l = r[r.length - 1]; if (l && l[1] === n - 1) l[1] = n; else r.push([n, n]); }); return (ns.length > 1 ? 'Weeks ' : 'Week ') + r.map((x) => (x[0] === x[1] ? x[0] : x[0] + '–' + x[1])).join(', '); };
+    const q = order.map((sid) => {
       const s = b.sessions.find((x) => x.id === sid);
       if (!s) return '';
-      return '<li' + (sid === nx ? ' class="nx"' : '') + '><a href="#/train/' + esc(sid) + '"><b>' + esc(s.name) + '</b> <span>' + esc(s.tag) + (days[i] ? ' · ' + esc(days[i]) : '') + (s.time ? ' · ' + esc(s.time) : '') + '</span>' + (sid === nx ? '<i>next up</i>' : '') + '</a></li>';
+      const ws = b.weeks.filter((w, i) => qs[i].includes(sid)).map((w) => w.n);
+      const all = ws.length === b.weeks.length;
+      const href = '#/train/' + esc(sid) + (nowQ.includes(sid) ? '' : '?w=' + ws[0]);
+      return '<li' + (sid === nx ? ' class="nx"' : '') + '><a href="' + href + '"><b>' + esc(s.name) + '</b> <span>' + esc(s.tag) + (all ? '' : ' · ' + esc(span(ws))) + (s.time ? ' · ' + esc(s.time) : '') + '</span>' + (sid === nx ? '<i>next up</i>' : '') + '</a></li>';
     }).join('');
+    const weekDays = (w) => { const q = P.program.queue(w.n), d = P.program.days(w.n); return q.map((sid, i) => { const s = b.sessions.find((x) => x.id === sid); return (d[i] ? d[i] + ' ' : '') + (s ? s.name : sid); }).join(' · '); };
     let h = '<header class="band top"><div class="in"><h2 class="pt1">' + prose(pr.title || b.name) + '</h2>' +
       '<p class="lede">' + prose(pr.lede || '') + '</p>' +
       '<p class="bl pdates">' + esc(b.name || '') + ' · ' + esc(dmy(b.start)) + ' – ' + esc(dmy(b.end)) + ' · now week ' + cur + ' of ' + b.weeks.length + '</p>' +
@@ -43,7 +52,7 @@
     // how the weeks build
     const bd = pr.build || {};
     h += '<section class="band alt"><div class="in"><h2>' + prose(bd.title || 'How the weeks build') + '</h2><p class="sub">' + prose(bd.sub || '') + '</p><div class="ramp">' +
-      b.weeks.map((w) => '<div class="wk' + (w.n === cur ? ' now' : '') + '"><h3>Week ' + esc(w.n) + ': ' + esc(w.t) + '</h3><div class="d">' + esc(w.d) + ' · heavy lifts ' + esc(w.h) + ', the rest ' + esc(w.r) + (w.n === cur ? ' · <b>this week</b>' : '') + '</div><p>' + prose(w.p) + '</p></div>').join('') + '</div></div></section>';
+      b.weeks.map((w) => '<div class="wk' + (w.n === cur ? ' now' : '') + '"><h3>Week ' + esc(w.n) + ': ' + esc(w.t) + '</h3><div class="d">' + esc(w.d) + ' · heavy lifts ' + esc(w.h) + ', the rest ' + esc(w.r) + (w.n === cur ? ' · <b>this week</b>' : '') + '</div><p class="wdays">' + esc(weekDays(w)) + '</p><p>' + prose(w.p) + '</p></div>').join('') + '</div></div></section>';
     // no spotter; bad nights + why shorter
     const ns = pr.noSpotter || {}, bn = pr.badNights || {};
     h += '<section class="band"><div class="in two"><div><h2>' + prose(ns.title || 'Training without a spotter') + '</h2><ul class="rules">' + (ns.rules || []).map((r) => '<li>' + prose(r) + '</li>').join('') + '</ul></div>' +

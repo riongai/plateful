@@ -59,13 +59,13 @@
     const sid = P.program.next();
     const s = P.program.session(sid);
     if (!s) { setH(el, '<h2>No session found</h2>'); return; }
-    const i = b.sessions.indexOf(s);
     const wk = P.program.week();
     const w = b.weeks[wk - 1] || {};
     const short = P.program.shortDay(P.dayKey());
-    const total = (b.queue && b.queue.length) || 6;
+    const q = P.program.queue(wk); // the week's own queue: five sessions from week 2
+    const total = q.length || (b.queue && b.queue.length) || 6;
     const done = doneThisWeek(b, wk);
-    const day = (b.days || [])[i] || '';
+    const day = P.program.days(wk)[q.indexOf(s.id)] || '';
     const route = '#/train/' + encodeURIComponent(s.id) + '?w=' + wk;
     setH(el,
       '<div class="td-nx">' +
