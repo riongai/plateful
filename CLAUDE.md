@@ -149,7 +149,7 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
   week's queue plus any other session with docs that week; Today's "x of N" and Progress's sessions target and
   planned volume use the week's queue. Sessions themselves are never removed from `sessions[]`: old docs point
   at them. For a session not in an earlier week's queue, Train's "Week N" line, advice and swap carry-over come
-  from the same exercise by name in that week (Full C in week 2 reads week 1's Upper C / Lower C).
+  from the same exercise by name in that week: Full C reads the same exercise in any session of earlier weeks.
 - `handback[]` entries may have `also: [{sid, n}]`: more slots holding the same lift (the RDL is `lower-c` 1 in
   week 1 and `full-c` 1 from week 2). Progress takes the best over all of them.
 - A block whose session ids aren't `a-z0-9-` words, whose exercise `n` isn't alphanumeric, or whose weeks aren't
