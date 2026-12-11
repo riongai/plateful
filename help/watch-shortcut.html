@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Watch data: set up the shortcut</title>
+<style>
+  :root { color-scheme: light dark;
+    --bg: light-dark(#f6f5f2, #121212); --ink: light-dark(#151515, #f0efeb); --mut: light-dark(#5f5d58, #a9a6a0);
+    --line: light-dark(#dedbd4, #2e2e2e); --panel: light-dark(#ffffff, #1c1c1c); --red: light-dark(#c8102e, #ff4d5e);
+    --band: #141414; --ios: light-dark(#f2f2f7, #000); --cell: light-dark(#fff, #1c1c1e); --blue: light-dark(#007aff, #0a84ff);
+    --sep: light-dark(#c6c6c8, #38383a); --green: #34c759; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.45 Barlow, -apple-system, system-ui, sans-serif;
+    -webkit-text-size-adjust: 100%; overflow-x: clip; }
+  header { background: var(--band); color: #f0efeb; padding: calc(14px + env(safe-area-inset-top)) 18px 16px; }
+  header a { color: #f0efeb; text-decoration: none; display: inline-block; min-height: 44px; line-height: 44px; }
+  header h1 { margin: 4px 0 2px; font: 700 28px/1.1 'Barlow Condensed', Barlow, -apple-system, system-ui, sans-serif; }
+  header p { margin: 0; color: #c9c6bf; font-size: 15px; }
+  main { max-width: 720px; margin: 0 auto; padding: 8px 16px calc(40px + env(safe-area-inset-bottom)); }
+  .note { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin: 16px 0;
+    font-size: 15px; color: var(--mut); }
+  .step { display: grid; grid-template-columns: 1fr; gap: 12px; padding: 22px 0; border-bottom: 1px solid var(--line); }
+  @media (min-width: 640px) { .step { grid-template-columns: 1fr 260px; align-items: start; } }
+  .num { display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; background: var(--red);
+    color: #fff; font: 700 19px 'Barlow Condensed', Barlow, system-ui, sans-serif; margin-right: 8px; }
+  h2 { display: flex; align-items: center; margin: 0 0 6px; font: 700 22px/1.2 'Barlow Condensed', Barlow, system-ui, sans-serif; }
+  ol, ul { margin: 6px 0; padding-left: 22px; } li { margin: 4px 0; }
+  b.k { background: light-dark(#fff3cd, #3a3000); padding: 0 4px; border-radius: 4px; }
+  a { color: var(--red); }
+  code { font: 15px ui-monospace, Menlo, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 5px;
+    padding: 0 4px; overflow-wrap: anywhere; }
+  .when { font-size: 14px; color: var(--mut); margin: 0 0 4px; text-transform: uppercase; letter-spacing: .04em; }
+  /* drawn phone screens */
+  .phone { width: 250px; max-width: 100%; margin: 0 auto; border: 9px solid #1d1d1f; border-radius: 34px; background: var(--ios);
+    color: light-dark(#000, #fff); font: 13px/1.3 -apple-system, system-ui, sans-serif; overflow: hidden; position: relative; }
+  .phone .bar { height: 26px; display: flex; justify-content: center; align-items: center; }
+  .phone .bar i { width: 70px; height: 18px; border-radius: 10px; background: #1d1d1f; display: block; }
+  .scr { padding: 6px 10px 14px; min-height: 300px; }
+  .ttl { font-weight: 700; font-size: 20px; margin: 4px 2px 8px; }
+  .sub { color: light-dark(#6c6c70, #98989f); font-size: 11px; text-transform: uppercase; margin: 10px 4px 4px; }
+  .grp { background: var(--cell); border-radius: 10px; overflow: hidden; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 10px; border-bottom: 0.5px solid var(--sep); }
+  .row:last-child { border-bottom: 0; }
+  .row small { color: light-dark(#6c6c70, #98989f); }
+  .tog { width: 34px; height: 20px; border-radius: 10px; background: var(--green); position: relative; flex: none; }
+  .tog::after { content: ''; position: absolute; right: 2px; top: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+  .btn { display: block; text-align: center; background: var(--blue); color: #fff; border-radius: 10px; padding: 9px; font-weight: 600; margin-top: 10px; }
+  .btn.plain { background: transparent; color: var(--blue); padding: 6px; margin-top: 2px; }
+  .hit { outline: 3px solid var(--red); outline-offset: 2px; border-radius: 10px; }
+  .field { background: var(--cell); border: 0.5px solid var(--sep); border-radius: 8px; padding: 7px 8px; color: light-dark(#8e8e93, #8e8e93); }
+  .web { background: light-dark(#fff, #0d1117); color: light-dark(#1f2328, #e6edf3); }
+  .web .lbl { font-weight: 600; font-size: 12px; margin: 8px 2px 3px; }
+  .web .in { border: 1px solid light-dark(#d1d9e0, #3d444d); border-radius: 6px; padding: 5px 7px; font-size: 12px; }
+  .web .rad { font-size: 12px; margin: 3px 2px; }
+  .gh { background: #1f883d; color: #fff; border-radius: 6px; text-align: center; padding: 7px; font-weight: 600; margin-top: 10px; font-size: 12px; }
+  .alert { margin: 70px 8px 0; background: light-dark(rgba(242,242,247,.97), rgba(44,44,46,.97)); border-radius: 14px; text-align: center; overflow: hidden; }
+  .alert p { margin: 0; padding: 14px 12px 12px; } .alert p b { display: block; margin-bottom: 4px; }
+  .alert .opt { border-top: 0.5px solid var(--sep); color: var(--blue); padding: 9px; }
+  .tile { background: linear-gradient(135deg, #ff6b6b, #e0475a); color: #fff; border-radius: 14px; padding: 10px; height: 82px;
+    display: flex; flex-direction: column; justify-content: space-between; font-weight: 600; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tile.dim { background: light-dark(#d1d1d6, #3a3a3c); }
+  .tabs { display: flex; justify-content: space-around; border-top: 0.5px solid var(--sep); padding: 7px 0 2px; margin-top: 12px; font-size: 11px; color: light-dark(#8e8e93, #8e8e93); }
+  .tabs .on { color: var(--blue); font-weight: 600; }
+  .cap { text-align: center; font-size: 13px; color: var(--mut); margin-top: 6px; }
+  .pl { background: #f6f5f2; color: #151515; }
+  .pl .band { background: #141414; color: #f0efeb; margin: -6px -10px 8px; padding: 8px 10px; font-weight: 700; }
+  .pl .card { background: #fff; border: 1px solid #dedbd4; border-radius: 8px; padding: 8px; }
+  .pl .lnk { color: #c8102e; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { .pl { background: #121212; color: #f0efeb; } .pl .card { background: #1c1c1c; border-color: #2e2e2e; } .pl .lnk { color: #ff4d5e; } }
+</style>
+</head>
+<body>
+<header>
+  <a href="./../#/today">‹ Back to Plateful</a>
+  <h1>Watch data: set up the shortcut</h1>
+  <p>About 5 minutes, once. The drawings show roughly what you'll see; your screens may differ a little.</p>
+</header>
+<main>
+  <div class="note">
+    <b>What this does:</b> a shortcut on your iPhone reads last night's sleep, resting heart rate, HRV and active
+    calories from Apple Health, and sends them to your private data repo. Plateful then fills in your sleep and shows
+    your recovery numbers. You won't build anything: the shortcut is ready-made, so you only add it and give it a key.
+  </div>
+
+  <section class="step">
+    <div>
+      <p class="when">On your iPhone, in Safari</p>
+      <h2><span class="num">1</span>Make a key for the shortcut</h2>
+      <ol>
+        <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">github.com/settings/personal-access-tokens/new</a> and sign in if asked.</li>
+        <li><b>Token name:</b> <b class="k">Plateful Shortcut</b></li>
+        <li><b>Expiration:</b> pick <b class="k">Custom</b> and a date a year from now.</li>
+        <li><b>Repository access:</b> <b class="k">Only select repositories</b>, then choose <b class="k">plateful-data</b>.</li>
+        <li><b>Permissions:</b> tap <b>Add permissions</b> (or open <b>Repository permissions</b>), find
+          <b class="k">Contents</b> and set it to <b class="k">Read and write</b>.</li>
+        <li>Tap <b>Generate token</b>, then the copy button next to the token.</li>
+      </ol>
+      <p>Keep it out of messages and chats. It only opens your data repo, and you can delete it on GitHub any time.</p>
+    </div>
+    <div>
+      <div class="phone"><div class="bar"><i></i></div><div class="scr web">
+        <div class="ttl" style="font-size:15px">New fine-grained token</div>
+        <div class="lbl">Token name</div><div class="in hit">Plateful Shortcut</div>
+        <div class="lbl">Expiration</div><div class="in">Custom · a year from now</div>
+        <div class="lbl">Repository access</div>
+        <div class="rad">○ Public repositories</div><div class="rad">○ All repositories</div>
+        <div class="rad hit">● Only select repositories<br>&nbsp;&nbsp;&nbsp;plateful-data</div>
+        <div class="lbl">Permissions</div><div class="in hit">Contents · Read and write</div>
+        <div class="gh">Generate token</div>
+      </div></div>
+      <p class="cap">GitHub's token page (drawing)</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="when">On your iPhone</p>
+      <h2><span class="num">2</span>Open the shortcut file</h2>
+      <ol>
+        <li>Open the <b>Files</b> app.</li>
+        <li>Tap <b>Browse</b> at the bottom, then <b>iCloud Drive</b>.</li>
+        <li>Open the <b class="k">Plateful</b> folder and tap <b class="k">Plateful health</b>.</li>
+      </ol>
+      <p>If it shows a cloud with an arrow, it's still downloading: wait a few seconds and tap again.</p>
+    </div>
+    <div>
+      <div class="phone"><div class="bar"><i></i></div><div class="scr">
+        <div class="ttl">Plateful</div>
+        <div class="sub">iCloud Drive</div>
+        <div class="grp">
+          <div class="row hit"><span>⧉&nbsp; <b>Plateful health</b><br><small>shortcut · 27 KB</small></span><span>›</span></div>
+        </div>
+        <div class="tabs"><span>Recents</span><span>Shared</span><span class="on">Browse</span></div>
+      </div></div>
+      <p class="cap">Files → iCloud Drive → Plateful (drawing)</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="when">Shortcuts opens by itself</p>
+      <h2><span class="num">3</span>Add it, and paste the key</h2>
+      <ol>
+        <li>Tap <b>Add Shortcut</b> (or <b>Set Up Shortcut</b>).</li>
+        <li>It asks for the GitHub token: tap the box, <b>Paste</b>, then <b>Add Shortcut</b>.</li>
+      </ol>
+      <p>Paste only the token itself, with no spaces before or after it.</p>
+    </div>
+    <div>
+      <div class="phone"><div class="bar"><i></i></div><div class="scr">
+        <div class="ttl" style="text-align:center;font-size:16px">Set Up This Shortcut</div>
+        <div class="tile" style="width:110px;margin:6px auto 10px"><span>♥</span><span>Plateful health</span></div>
+        <p style="margin:4px 2px 6px">Paste the GitHub token you made for this shortcut (plateful-data only, Contents: read and write).</p>
+        <div class="field hit">github_pat_…</div>
+        <div class="btn">Add Shortcut</div>
+      </div></div>
+      <p class="cap">The question when you add it (drawing)</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="when">In Shortcuts</p>
+      <h2><span class="num">4</span>Run it once and allow access</h2>
+      <ol>
+        <li>Tap the <b class="k">Plateful health</b> tile.</li>
+        <li>When it asks about Health: tap <b>Allow</b>, then on the Health screen tap <b class="k">Turn On All</b> and
+          <b class="k">Allow</b>. It reads Sleep, Resting Heart Rate, Heart Rate Variability and Active Energy.</li>
+        <li>When it asks to connect to <b>api.github.com</b>, tap <b class="k">Always Allow</b>.</li>
+      </ol>
+      <p>It worked if no "Watch data wasn't sent" message appears; step 5 confirms it. If that message does appear, send the Coach GitHub's words from it
+        (never a screenshot of the shortcut itself: it holds your token).</p>
+    </div>
+    <div>
+      <div class="phone"><div class="bar"><i></i></div><div class="scr">
+        <div class="ttl" style="font-size:16px">Health Access</div>
+        <div class="row" style="background:none;border:0;padding:4px 2px"><span class="hit" style="color:var(--blue);padding:2px 4px">Turn On All</span></div>
+        <div class="sub">Allow "Shortcuts" to read</div>
+        <div class="grp">
+          <div class="row"><span>Active Energy</span><span class="tog"></span></div>
+          <div class="row"><span>Heart Rate Variability</span><span class="tog"></span></div>
+          <div class="row"><span>Resting Heart Rate</span><span class="tog"></span></div>
+          <div class="row"><span>Sleep</span><span class="tog"></span></div>
+        </div>
+        <div class="btn hit">Allow</div>
+      </div></div>
+      <p class="cap">Health access (drawing)</p>
+      <div class="phone" style="margin-top:14px"><div class="bar"><i></i></div><div class="scr" style="min-height:230px">
+        <div class="alert">
+          <p><b>Allow "Plateful health" to send data to "api.github.com"?</b></p>
+          <div class="opt">Allow Once</div><div class="opt hit" style="font-weight:600">Always Allow</div><div class="opt">Don't Allow</div>
+        </div>
+      </div></div>
+      <p class="cap">The connection question (drawing)</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="when">In Plateful</p>
+      <h2><span class="num">5</span>Check it arrived</h2>
+      <ol>
+        <li>Open Plateful. Under <b>Last night</b> on Today it says <b class="k">Watch data from</b> and the time it ran
+          (give it a few seconds to sync).</li>
+        <li>Tell the Coach it ran: the Coach checks the first file reads correctly.</li>
+      </ol>
+      <p>From now on, the <b>Get watch data</b> link on Today runs the shortcut whenever you want fresh numbers.</p>
+    </div>
+    <div>
+      <div class="phone"><div class="bar"><i></i></div><div class="scr pl">
+        <div class="band">Plateful</div>
+        <div class="card">
+          <b>Last night</b>
+          <p style="margin:6px 0">Hours slept <span style="float:right">6.4</span></p>
+          <p style="margin:6px 0">Times woken <span style="float:right">− 2 +</span></p>
+          <p style="margin:6px 0;font-size:12px">From your watch: 6.4 h asleep, 2 wake-ups of 10+ min.</p>
+          <p style="margin:6px 0" class="lnk">Get watch data</p>
+          <p style="margin:0;font-size:12px" class="hit">Watch data from 10:02</p>
+        </div>
+      </div></div>
+      <p class="cap">Plateful's Today (drawing, made-up numbers)</p>
+    </div>
+  </section>
+
+  <section class="step">
+    <div>
+      <p class="when">Optional, in Shortcuts</p>
+      <h2><span class="num">6</span>Let it run by itself</h2>
+      <ol>
+        <li>Open the <b>Automation</b> tab, tap <b>+</b> (or <b>New Automation</b>).</li>
+        <li>Choose <b class="k">Time of Day</b>, set <b class="k">10:00</b>, <b>Daily</b>, and <b class="k">Run Immediately</b>. Tap <b>Next</b>.</li>
+        <li>Pick <b class="k">Plateful health</b>, then <b>Done</b>.</li>
+        <li>Do it again for <b class="k">21:00</b>, before the gym.</li>
+      </ol>
+      <p>Apple only lets Health be read while the phone is unlocked, so a timed run while it's locked does nothing.
+        That's harmless; the <b>Get watch data</b> link covers it.</p>
+    </div>
+    <div>
+      <div class="phone"><div class="bar"><i></i></div><div class="scr">
+        <div class="ttl" style="font-size:16px">When</div>
+        <div class="grp">
+          <div class="row hit"><span>Time of Day</span><span>10:00</span></div>
+          <div class="row"><span>Repeat</span><span>Daily</span></div>
+        </div>
+        <div class="sub">&nbsp;</div>
+        <div class="grp">
+          <div class="row"><span>Run After Confirmation</span><span></span></div>
+          <div class="row hit"><span>Run Immediately</span><span style="color:var(--blue)">✓</span></div>
+        </div>
+        <div class="tabs"><span>Shortcuts</span><span class="on">Automation</span><span>Gallery</span></div>
+      </div></div>
+      <p class="cap">A daily automation (drawing)</p>
+    </div>
+  </section>
+
+  <div class="note">
+    <b>Good to know</b>
+    <ul>
+      <li><b>The shortcut holds your token.</b> Don't share the shortcut. If your phone is lost, delete the token
+        on GitHub (Settings → Developer settings → Personal access tokens → Fine-grained tokens); the app keeps its own.</li>
+      <li><b>Workouts aren't included:</b> Apple's Shortcuts can't read whole workouts. Your daily active calories are
+        included.</li>
+      <li><b>Each run adds one small file</b> under <code>health/</code> in your private data repo. Plateful merges
+        them, so running it often never double-counts.</li>
+    </ul>
+  </div>
+  <p><a href="./../#/today">‹ Back to Plateful</a></p>
+</main>
+</body>
+</html>

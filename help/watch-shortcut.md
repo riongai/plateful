@@ -1,4 +1,7 @@
-# Watch data: the "Plateful health" shortcut
+# Watch data: building the shortcut by hand
+
+**The easy way is the ready-made shortcut:** Settings (the gear) → Watch data → Setup steps. Use this page only
+if that file won't open on your iPhone.
 
 A shortcut on your iPhone reads your watch data from Apple Health. It sends a small text file to your private
 data repo, and Plateful reads that file. It sends:
@@ -7,7 +10,8 @@ data repo, and Plateful reads that file. It sends:
 - HRV (heart rate variability)
 - resting heart rate
 - active energy
-- workouts
+
+Workouts can't be read with Shortcuts' own actions, so they aren't included.
 
 You build it once (about 15–20 minutes), and after that it runs by itself.
 
@@ -32,7 +36,7 @@ It's a separate token from the app's, so you can cancel it alone if you ever nee
 
 Open **Shortcuts**, tap **+**, and name it exactly **Plateful health** (Plateful's button calls it by that name).
 
-The shortcut has five blocks, one per kind of data. Each block is the same four actions:
+The shortcut has four blocks, one per kind of data. Each block is the same four actions:
 
 1. **Find Health Samples**
 2. **Repeat with Each**
@@ -58,7 +62,7 @@ The `|` is a plain typed character, with no spaces around it.
 ### Block 1: sleep
 
 1. **Find Health Samples**:
-   - Type: **Sleep Analysis**
+   - Type: **Sleep** (it may be listed as Sleep Analysis)
    - Add Filter: **Start Date · is in the last · 2 days**
 2. **Repeat with Each**: its input should say *Health Samples*.
 3. **Text**: `sleep|[Start]|[End]|[Value]`
@@ -85,43 +89,34 @@ The `|` is a plain typed character, with no spaces around it.
 ### Block 4: active energy
 
 1. **Find Health Samples**:
-   - Type: **Active Energy**
+   - Type: **Active Calories** (it may be listed as Active Energy)
    - Filter: **Start Date · is in the last · 3 days**
    - Group By: **Day** (it's under **Show More** if you don't see it)
 2. **Repeat with Each**: this block's Health Samples.
 3. **Text**: `energy|[Start]|[Value]|[Unit]`
 4. **Add to Variable**: `Lines`
 
-### Block 5: workouts
-
-1. **Find Health Samples**:
-   - Type: **Workouts**
-   - Filter: **Start Date · is in the last · 3 days**
-2. **Repeat with Each**: this block's Health Samples.
-3. **Text**: `workout|[Start]|[End]|[Type]|[energy]`
-   - For **[Type]**, pick whichever property names the activity (Type, Workout Type or Activity).
-   - For **[energy]**, pick Active Energy or Total Energy if the list offers one. If it offers neither, end the
-     line after [Type].
-4. **Add to Variable**: `Lines`
-
-If Workouts isn't in the Type list on your phone, leave this block out and tell the Coach.
-
 ## 2. Send it (below the last End Repeat)
 
 1. **Format Date**:
    - Date: **Current Date**
-   - Format: **Custom**, then type `yyyy-MM/yyyy-MM-dd-HHmmss`
-2. **Text**, two lines:
+   - Date Format: **ISO 8601**, and turn on **Include ISO 8601 Time**
+2. **Replace Text** (this turns the date into the file name):
+   - Find: `^(\d{4}-\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2}).*$`
+   - Replace with: `$1/$1-$2-$3$4$5`
+   - In: **Formatted Date**
+   - **Show More → Regular Expression:** on
+3. **Text**, two lines:
    - Line 1: `plateful-health 1`
    - Line 2: insert the variable **Lines**
-3. **Base64 Encode**:
+4. **Base64 Encode**:
    - Input: the two-line Text above
    - **Show More → Line Breaks: None**
-4. **Get Contents of URL**, URL:
+5. **Get Contents of URL**, URL:
    - Type `https://api.github.com/repos/riongai/plateful-data/contents/health/`
-   - Insert **Formatted Date**
+   - Insert **Updated Text**
    - Type `.txt`
-5. In the same action, tap **Show More**:
+6. In the same action, tap **Show More**:
    - **Method:** PUT
    - **Headers:** add two.
      - `Authorization`: type `Bearer `, with one space after it, then paste your token.

@@ -89,17 +89,19 @@
     const last = P.health ? P.health.last() : null;
     const n = P.health ? P.health.nights().length : 0;
     const when = last ? last.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + P.hhmm(last.getTime()) : '';
-    return '<p class="sub">An iPhone shortcut reads sleep, HRV, resting heart rate, active energy and workouts from Apple Health and sends them to your data repo. Today uses last night\'s sleep when you haven\'t typed it; Progress shows the rest.</p>' +
+    return '<p class="sub">An iPhone shortcut reads sleep, HRV, resting heart rate and active energy from Apple Health and sends them to your data repo. Today uses last night\'s sleep when you haven\'t typed it; Progress shows the rest.</p>' +
       '<p class="set-st" id="w-st">' + (last ? 'Newest watch data: ' + esc(when) + ' · ' + n + (n === 1 ? ' night' : ' nights') + ' of sleep on this phone' : 'No watch data yet.') + '</p>' +
-      '<div class="set-btns"><button type="button" class="nb" id="w-help">Setup steps</button><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>';
+      '<div class="set-btns"><a class="nb" id="w-guide" href="help/watch-shortcut.html">Setup steps</a><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>' +
+      '<p class="set-hand"><button type="button" id="w-help">Build it by hand</button> if the ready-made shortcut won\'t open.</p>';
   }
-  /* the recipe, rendered from help/watch-shortcut.md (precached by the service worker) */
+  /* Setup steps is the picture guide help/watch-shortcut.html, a page of its own (its "Back to Plateful" link returns
+     to Today). The by-hand recipe, help/watch-shortcut.md, opens here in a sheet (both precached by the service worker) */
   let helpText = null;
   async function openHelp() {
     const box = document.createElement('div');
     box.className = 'md set-help';
     box.innerHTML = '<p class="sub">Loading…</p>';
-    P.sheet(box, { title: 'Watch data: setup steps' });
+    P.sheet(box, { title: 'Watch data: build it by hand' });
     try {
       if (helpText == null) {
         const r = await fetch('help/watch-shortcut.md');

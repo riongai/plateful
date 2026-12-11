@@ -201,3 +201,7 @@ body.resting #toast{bottom:calc(var(--tabh) + var(--resth) + var(--safe-b) + 14p
 @media(max-width:600px){.set-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.set-grid label:last-child{grid-column:1/-1}}
 @media(prefers-reduced-motion:reduce){.sheet-back,#toast{transition:none}}
 .set-btns a.nb{text-decoration:none;display:inline-flex;align-items:center}
+/* Settings → Watch data: the smaller "Build it by hand" link */
+.set-hand{font-size:14px;color:var(--mut);margin:2px 0 6px}
+.set-hand button{font:inherit;color:var(--ink);background:none;border:0;padding:12px 0;min-height:44px;text-decoration:underline;cursor:pointer}
+.set-hand button:focus-visible{outline:3px solid var(--red);outline-offset:2px}

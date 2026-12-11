@@ -681,10 +681,9 @@
     const ws = [];
     rows.slice(-14).forEach((r) => r.workouts.forEach((w) => ws.push(w)));
     ws.sort((a, c) => c.start - a.start);
-    h += '<h3>Watch workouts, last 14 days</h3>' + (ws.length
-      ? '<div class="scroll"><table class="stack rwt"><thead><tr><th>Date</th><th>Type</th><th class="num">Minutes</th><th class="num">kcal</th></tr></thead><tbody>' + ws.map((w) =>
-        '<tr><td data-l="Date">' + esc(dm(P.dayKey(new Date(w.start)))) + ' ' + esc(P.hhmm ? P.hhmm(w.start) : '') + '</td><td data-l="Type">' + esc(w.type) + '</td><td class="num" data-l="Minutes">' + w.min + '</td><td class="num" data-l="kcal">' + (w.kcal == null ? '–' : w.kcal) + '</td></tr>').join('') + '</tbody></table></div>'
-      : '<p class="sub">No watch workouts in the last 14 days.</p>');
+    /* the ready-made shortcut sends no workouts (Shortcuts can't read them): no table and no line unless some arrive */
+    if (ws.length) h += '<h3>Watch workouts, last 14 days</h3>' + ('<div class="scroll"><table class="stack rwt"><thead><tr><th>Date</th><th>Type</th><th class="num">Minutes</th><th class="num">kcal</th></tr></thead><tbody>' + ws.map((w) =>
+        '<tr><td data-l="Date">' + esc(dm(P.dayKey(new Date(w.start)))) + ' ' + esc(P.hhmm ? P.hhmm(w.start) : '') + '</td><td data-l="Type">' + esc(w.type) + '</td><td class="num" data-l="Minutes">' + w.min + '</td><td class="num" data-l="kcal">' + (w.kcal == null ? '–' : w.kcal) + '</td></tr>').join('') + '</tbody></table></div>');
     const last = P.health.last();
     if (last) h += '<p class="src">From the watch via the Plateful health shortcut; newest data ' + esc(dm(P.dayKey(last))) + ' ' + esc(P.hhmm ? P.hhmm(last.getTime()) : '') + '.</p>';
     return h;

@@ -46,7 +46,8 @@ health details or notes. All of that lives in the private data repo (`riongai/pl
 | `js/program.js` | data | Current block, week, queue, short day |
 | `js/history.js` | data | Every logged set across blocks and the old log, normalised |
 | `js/health.js` | data | Apple Watch data from the "Plateful health" shortcut (`P.health`, below) |
-| `help/watch-shortcut.md` | Settings | The shortcut's recipe, shown in Settings → Watch data → Setup steps (fetched, precached). **It must match the parser in `js/health.js`**: change both together |
+| `help/watch-shortcut.html` | Settings | The picture guide to the ready-made shortcut: a standalone page (own CSS), opened in the same tab by Settings → Watch data → Setup steps; its "Back to Plateful" links go to `./../#/today`. Precached |
+| `help/watch-shortcut.md` | Settings | The by-hand fallback recipe, shown in a sheet by Settings → Watch data → "Build it by hand" (fetched, precached) |
 | `js/train.js` | Train | The plan page's session sheet, ported |
 | `js/library.js` | Library | Search, exercise sheet, name → entry lookup |
 | `js/food.js` | Food | Macro Ledger, ported |
@@ -174,23 +175,37 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
 
 ## `P.health`: Apple Watch data
 
-An iPhone shortcut ("Plateful health", recipe in `help/watch-shortcut.md`) PUTs one file per run straight to the
-data repo: `health/YYYY-MM/YYYY-MM-DD-HHmmss.txt`, named by the run's local time. Read-only in the app. Text, one
-record per line, fields split by `|`:
+An iPhone shortcut ("Plateful health") PUTs one file per run straight to the data repo:
+`health/YYYY-MM/YYYY-MM-DD-HHmmss.txt`, named by the run's local time. Read-only in the app.
+
+- **The ready-made shortcut** is generated in Training by `tools/build_health_shortcut.py` (→
+  `shortcuts/Plateful health.shortcut`, signed). Its import question asks for the GitHub token (plateful-data only,
+  Contents read and write); the token lives only in the shortcut. It sends **no workout lines** (Shortcuts' own
+  actions can't read workouts), dates are Shortcuts' "ISO 8601 with time" (`2026-12-13T01:12:00+08:00`), and
+  grouped-by-day energy starts at the day's first sample (e.g. 21:37), not midnight. A section with no samples
+  comes out as blank lines.
+- `help/watch-shortcut.html` is its picture guide; `help/watch-shortcut.md` the by-hand fallback. **The generator, the guide, the fallback and the parser in `js/health.js` change together.**
+
+Text, one record per line, fields split by `|`:
 
 ```
 plateful-health 1
-sleep|<start ISO 8601>|<end ISO>|<value: Core, Deep, REM, Awake, In Bed, Asleep, "Asleep Core"…>
+sleep|<start ISO 8601>|<end ISO>|<value: Core, Deep, REM, Awake, In Bed, Asleep, "Asleep Core"…, or 0–5>
 hrv|<start>|<value, "42" or "42 ms">
 rhr|<start>|<value, "58" or "58 count/min">
 energy|<day start>|<value>|<unit: kcal, kJ or empty>      grouped by day; today's grows across runs
-workout|<start>|<end>|<type>|<energy, optional, may carry a unit>
+workout|<start>|<end>|<type>|<energy, optional, may carry a unit>      neither shortcut sends these now; read if any arrive
 ```
+
+- **Sleep values that are only a number** are HealthKit's raw codes: 0 in bed, 1 asleep (unspecified), 2 awake,
+  3 core, 4 deep, 5 REM. Any other number (7, -1, 2.5) drops the line. Text values follow the word rules below.
 
 - **Tolerant parser:** blank, unknown and malformed lines are skipped; the header is optional; lines in any order;
   an empty file (a run while the phone was locked) is fine. A number is the first number in its field; a comma
   between a digit and exactly three digits is a thousands separator (`1,234`, `12,345.6`), any other comma a
-  decimal point (`42,5`). kJ → kcal ÷ 4.184. Times: ISO 8601 with an offset (`+08:00` or `+0800`, `T` or a space).
+  decimal point (`42,5`). **Energy units** go by the whole unit token (the unit field, or else what follows
+  the number): `J` (Health's raw unit; case matters) ÷ 4184, `kJ` ÷ 4.184, `kcal`, `Cal`, `cal` or none as is.
+  Any other unit (`j`, `Wh`, `kcal/day`) drops the energy line, or leaves a workout's kcal empty: never guessed. Times: ISO 8601 with an offset (`+08:00` or `+0800`, `T` or a space).
 - **Merge:** runs overlap (each covers 2–3 days), so records are deduplicated over all files by key: sleep
   `start|end|value`, hrv/rhr `kind|start`, energy the local day of its start (`P.dayKey`), workout `start`. The
   newest file (by name) wins, except energy: the day's highest value stays, since a day's active energy only grows
@@ -213,13 +228,17 @@ workout|<start>|<end>|<type>|<energy, optional, may carry a unit>
   typed. Under it: the Get watch data link and "Watch data from 10:02" or "No watch data yet" with where to set it up.
 - **Progress, Recovery:** the last 28 days, one small chart each: sleep hours (bars; typed solid, watch outlined),
   resting HR, HRV (daily mean), active energy; tap a day for its value and source. Then 7-day and 28-day means
-  as plain numbers with the count of days behind each, and the watch's workouts of the last 14 days. No judgement
+  as plain numbers with the count of days behind each, and the watch's workouts of the last 14 days when there are any. No judgement
   words, no good/bad colours, no readiness score. Without watch data: "No watch data yet. Set up the shortcut…".
-- **Settings → Watch data:** newest file time, nights on the phone, Setup steps (the recipe in a sheet), Get
-  watch data.
+- **Settings → Watch data:** newest file time, nights on the phone, Setup steps (the guide page), Get watch data,
+  and a smaller "Build it by hand" (the md fallback in a sheet).
+- **Progress → Recovery** shows the workouts table only when the last 14 days have workouts (no table, no line
+  otherwise).
 - Test fixture: `../tests/fixtures/health-sample.json` (`--extra`), made-up numbers only: overlapping runs, an empty
   run, malformed lines, stages with an In Bed sample, a nap, a 1 h 40 min gap, 2-min blips, 6- and 8-min gaps (not wake-ups) and an exact 10-min one (a wake-up), a 4 h gap,
-  kJ, `42 ms`, comma numbers, and energy partials (a newer run's smaller value, a 21:00-start group) that must
+  kJ, `42 ms`, comma numbers, a night written only in HealthKit's numbers (the twin of a word-written night), a file
+  shaped like the first real run (blank sections, energy groups starting 21:37 and 13:56), energy in `J`, `Cal` and
+  an unknown unit (dropped), and energy partials (a newer run's smaller value, a 21:00-start group) that must
   not lower or add to a day.
 
 ## `P.history`
