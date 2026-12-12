@@ -32,6 +32,8 @@
 .fd-hl{font-size:14px;color:#a9a9a3}
 .fd-big{font:700 clamp(56px,14vw,76px)/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.01em;margin:2px 0 4px}
 .fd-hc{font-size:15px;color:#c9c9c3}
+.fd-hadj{font-size:14px;color:#c9c9c3;margin-top:4px}
+.fd-hadj:empty{display:none}
 .fd-head[data-state=over] .fd-big,.fd-head[data-state=over] .fd-hl{color:#ff6a58}
 .fd-head[data-state=close] .fd-big{color:#7bd49d}
 .fd-pline{margin-top:12px;font-size:13px;color:#8f8f8a}
@@ -117,6 +119,7 @@
 .fd-wbar i{position:absolute;left:0;right:0;bottom:0;height:var(--h,0%);background:var(--c,var(--ink));display:block}
 .fd-wbar u{position:absolute;left:0;right:0;bottom:var(--target,100%);height:2px;background:var(--red);opacity:.75}
 .fd-dlb{font-size:13px;color:var(--mut)}
+.fd-part{margin-left:2px;font-size:11px;color:var(--mut);vertical-align:super}
 .fd-dv{font:600 14px/1 "Barlow Condensed",sans-serif;color:var(--mut);font-variant-numeric:tabular-nums}
 .fd-day[data-today="1"] .fd-dlb{color:var(--red);font-weight:600}
 .fd-day[data-cur="1"] .fd-dv{color:var(--ink)}

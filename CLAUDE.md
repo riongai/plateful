@@ -248,7 +248,28 @@ blocks from `log/<block>/`, the old training app's history from `log/old/<date>.
 cross-block "last time". `P.history.best(name|lib)`: Epley `w × (1 + r/30)` on kg (lb ÷ 2.20462 only for
 scoring), bodyweight sets score `r/1000`, as the page's `bestFor`.
 
-## Food: groups, search, source line
+## Food: targets, weekly carry-over, groups, search, source line
+
+- **Base target:** `calc()` (Macro Ledger's maths, drinking days included) gives each day's base(d). The profile
+  line, the sugar cap and the fibre aim stay on base.
+- **Weekly carry-over** (Monday–Sunday): for day k, each finished day of its week (Monday up to the day before k)
+  adds base(d) − eaten(d) to the carry (+ = under). A day with nothing logged, under half of base(d) logged, or
+  whose file isn't on the phone adds 0. k's own intake never moves k's target. adj = carry ÷ days left (k to
+  Sunday inclusive), rounded to 5, limited to ±`CARRY_MAX` (300 kcal, an estimate: a judgement in Training's research
+  card `2026-12-13-calorie-carry-over.md`, not a finding; directive 21). What the limit
+  holds back stays in the week's balance for later days and drops at Monday's reset. Target = base + adj, then the
+  floor (protein×4 + fat×9 + 40); protein and fat don't move, carbs take the difference, a drinking day keeps its
+  reserve. `P.food.targets(k)` → `{kcal (adjusted), base, adj, carry, daysLeft, limited, floored, prot, carb, fat,
+  sugar, fibre, reserve, drinking, bmr, tdee, partial}`, or `null` with no `profile.json`. `partial` counts the
+  finished days of the week that were counted as on target because under half was logged (empty days aren't).
+- **Food tab:** when adj ≠ 0 the headline says so ("Target 2,085: 50 less, carried from earlier this week.", plus
+  the limit or floor when either applied), and "1 day this week counted as on target (under half logged)." when
+  any were. The readout has Base and Target; each week-strip day's line is its adjusted target, and a finished
+  day counted as on target for being under half logged gets a "½" mark with a note under the strip; the "daily
+  gap" note uses base. Today uses the day's adjusted target; Progress's "Food, weekly average" compares each week
+  with base, since the carry-over moves single days, not the week's budget. There's no profile history: after a
+  profile change, the week's earlier days are recalculated on the new base (which can also change which days count
+  as under half logged).
 
 - **Group chips:** a cuisine with grouped rows (Chains: brands; Malaysian: Rice, Noodles, Lauk (sides)…) gets a second
   chip row, "All" then the groups in order of first appearance, scrolling sideways in its own box. Choosing a

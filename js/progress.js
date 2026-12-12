@@ -577,7 +577,8 @@
         const ds = weeks[m];
         const kc = ds.reduce((a, d) => a + d.f.kcal, 0) / ds.length, pr = ds.reduce((a, d) => a + d.f.p, 0) / ds.length;
         const ts = ds.map((d) => tg(d.k)).filter(Boolean);
-        const tk = ts.length ? ts.reduce((a, t) => a + (+t.kcal || 0), 0) / ts.length : null;
+        // a week is judged against base: the weekly carry-over moves single days, not the week's budget
+        const tk = ts.length ? ts.reduce((a, t) => a + (+(t.base != null ? t.base : t.kcal) || 0), 0) / ts.length : null;
         const tp = ts.length ? ts.reduce((a, t) => a + (+t.prot || 0), 0) / ts.length : null;
         const src = 'Average over the days with food logged: ' + ds.map((d) => d.k).join(', ') + '; days without food are left out';
         return '<tr><td data-l="Week of">' + esc(dm(m)) + '</td><td class="num" data-l="Days logged"' + ttl(src) + '>' + ds.length + ' of 7</td>' +

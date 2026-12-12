@@ -102,10 +102,53 @@
       prot: prot, carb: carb, fat: fat, sugar: sugar, fibre: Math.round(base / 1000 * 14),
       drinking: drinking, reserve: reserve };
   }
-  /* API: null until there is a profile.json */
-  function targets(k) { const p = profileFile(); return p ? calc(normProfile(p), isDrinking(k)) : null; }
+  /* ---------------- weekly carry-over (directive 21) ----------------
+     Calories carry over inside a Monday–Sunday week. Each finished day of k's week (Monday up to the day before k)
+     adds base(d) − eaten(d) to the carry (+ = under). A day with nothing logged, or under half of base(d) logged,
+     adds 0: it counts as on target, so a day logged only in part doesn't read as a big deficit. A day whose file
+     isn't on the phone counts as unlogged. k's own intake never moves k's target.
+     adj = carry ÷ days left (k to Sunday), rounded to 5 and limited to ±CARRY_MAX. What the limit holds back stays
+     in the week's balance for the later days (they see the same carry, less what was eaten against base since) and
+     drops at Monday's reset. Protein and fat don't move; carbs take the difference; sugar cap and fibre stay on base. */
+  // ESTIMATE: the most one day's target moves either way (directive 21). ±300 kcal a day is a judgement in the
+  // research card (Training's research/cards/2026-12-13-calorie-carry-over.md), not a finding from a study.
+  const CARRY_MAX = 300;
+  const round5 = (n) => { const v = Math.sign(n) * Math.round(Math.abs(n) / 5) * 5; return v || 0; };
+  /* Monday of k's week, and how many days are left in it counting k (Monday 7 … Sunday 1) */
+  function weekStart(k) { return shiftDay(k, -((keyToDate(k).getDay() + 6) % 7)); }
+  function daysLeftOf(k) { return 7 - (keyToDate(k).getDay() + 6) % 7; }
+  /* a day with something logged but under half of its base: counted as on target, and flagged as such */
+  function isPartial(p, d) { const t = totals(d); return t.n > 0 && t.kcal < calc(p, isDrinking(d)).base / 2; }
+  function carryFor(p, k) {
+    let carry = 0, partial = 0;
+    for (let d = weekStart(k); d < k; d = shiftDay(d, 1)) {
+      const b = calc(p, isDrinking(d)).base, t = totals(d);
+      if (!t.n) continue;
+      if (t.kcal < b / 2) { partial++; continue; }
+      carry += b - t.kcal;
+    }
+    return { carry: carry, partial: partial };
+  }
+  function adjusted(p, k) {
+    const T = calc(p, isDrinking(k));
+    const daysLeft = daysLeftOf(k);
+    const cf = carryFor(p, k), carry = r0(cf.carry);
+    const raw = round5(carry / daysLeft);
+    const want = Math.max(-CARRY_MAX, Math.min(CARRY_MAX, raw));
+    const floor = T.prot * 4 + T.fat * 9 + 40;
+    let kcal = Math.max(T.base + want, floor);
+    // a drinking day keeps its reserve (calc's own clamp, in case the floor leaves less room than that)
+    const reserve = T.drinking ? Math.min(T.reserve, Math.max(0, kcal - T.prot * 4 - T.fat * 9)) : 0;
+    const carb = Math.max(0, Math.round((kcal - reserve - T.prot * 4 - T.fat * 9) / 4));
+    kcal = Math.round((T.prot * 4 + T.fat * 9 + carb * 4 + reserve) / 5) * 5;
+    const adj = kcal - T.base;
+    return Object.assign(T, { kcal: kcal, carb: carb, reserve: reserve, adj: adj, carry: carry, daysLeft: daysLeft, partial: cf.partial,
+      limited: raw !== want, floored: T.base + want < floor });
+  }
+  /* API: null until there is a profile.json. kcal is the day's adjusted target; base the unadjusted one. */
+  function targets(k) { const p = profileFile(); return p ? adjusted(normProfile(p), k) : null; }
   /* what the Food tab shows: the placeholders until there is a profile, as Macro Ledger does */
-  function shown(k) { return calc(normProfile(profileFile()), isDrinking(k)); }
+  function shown(k) { return adjusted(normProfile(profileFile()), k); }
   // entries logged before sugar tracking existed have no s: treated as 0
   function totals(k) {
     return entriesOf(k).reduce((a, e) => ({ kcal: a.kcal + num(e.kcal), p: a.p + num(e.p), c: a.c + num(e.c), f: a.f + num(e.f), s: a.s + num(e.s), n: a.n + 1 }),
@@ -239,6 +282,21 @@
     $('fd-hl').textContent = lab;
     $('fd-hb').textContent = big;
     $('fd-hc').textContent = cap;
+    $('fd-hadj').textContent = carryText(T);
+  }
+  const fmtK = (n) => Math.round(n).toLocaleString('en-GB');
+  /* the headline's carry line, in plain words; empty when the target isn't moved and no day was counted as on target */
+  function carryText(T) {
+    const part = T.partial ? T.partial + (T.partial === 1 ? ' day' : ' days') + ' this week counted as on target (under half logged).' : '';
+    if (!T.adj) return part;
+    let s = 'Target ' + fmtK(T.kcal) + ': ' + fmtK(Math.abs(T.adj)) + (T.adj < 0 ? ' less' : ' more') + ', carried from earlier this week.';
+    if (T.floored) s += ' Held at the lowest target that still fits your protein and fat.';
+    else if (T.limited) {
+      const bal = fmtK(Math.abs(T.carry)) + ' kcal ' + (T.carry < 0 ? 'over' : 'under');
+      s += ' Limited to ' + CARRY_MAX + ' a day: the week is ' + bal + ' so far, ' +
+        (T.daysLeft > 1 ? 'and the rest carries to the later days.' : 'and the rest drops when the week resets on Monday.');
+    }
+    return part ? s + ' ' + part : s;
   }
   /* isLimit flips the meaning: a ceiling you stay under, not a total you chase */
   function gauge(name, val, target, unit, isLimit) {
@@ -281,30 +339,40 @@
     un.hidden = gap < 80;
     setH(un, gap >= 80 ? '<b>' + r0(gap) + ' kcal</b> of this day\'s total sits outside protein, carbs and fat: that is what alcohol contributes. It counts against your calories but does nothing for training.' : '');
   }
+  const PART_TXT = 'counted as on target: under half logged';
   function renderWeek(today) {
     const cells = [];
+    const pf = normProfile(profileFile());
+    let flagged = 0;
     week(day).forEach((row) => {
       const k = row.key, d = keyToDate(k), T = shown(k);
+      // a finished day with something logged but under half of base counted as on target in the carry: flag it
+      const part = k < today && isPartial(pf, k);
+      if (part) flagged++;
       const ratio = row.kcal / T.kcal;
       const max = Math.max(1.35, ratio);
       const h = Math.min(100, (ratio / max) * 100);
       const line = (1 / max) * 100;
       const c = row.kcal === 0 ? 'var(--line)' : ratio > 1.02 ? 'var(--red)' : ratio >= 0.92 ? 'var(--fd-good)' : 'var(--ink)';
       cells.push('<div class="fd-day"' + (k === today ? ' data-today="1"' : '') + (k === day ? ' data-cur="1"' : '') + '><div class="fd-dv">' + (row.kcal ? r0(row.kcal) : '–') + '</div>' +
-        '<div class="fd-wbar" title="' + k + ': ' + r0(row.kcal) + ' kcal of ' + T.kcal + '"><u style="--target:' + line.toFixed(1) + '%"></u><i style="--h:' + h.toFixed(1) + '%;--c:' + c + '"></i></div>' +
-        '<div class="fd-dlb">' + DOW[d.getDay()].slice(0, 2) + '</div></div>');
+        '<div class="fd-wbar" title="' + k + ': ' + r0(row.kcal) + ' kcal of ' + T.kcal + (part ? ' · ' + PART_TXT : '') + '"><u style="--target:' + line.toFixed(1) + '%"></u><i style="--h:' + h.toFixed(1) + '%;--c:' + c + '"></i></div>' +
+        '<div class="fd-dlb">' + DOW[d.getDay()].slice(0, 2) + (part ? '<span class="fd-part" title="' + PART_TXT + '" aria-label="' + PART_TXT + '">½</span>' : '') + '</div></div>');
     });
     setH($('fd-week'), cells.join(''));
+    const wn = $('fd-wnote');
+    wn.hidden = !flagged;
+    wn.textContent = flagged ? '½ = ' + PART_TXT + '.' : '';
   }
   function renderReadout(T) {
-    setH($('fd-readout'), [['BMR', T.bmr + ' kcal'], ['Maintenance', T.tdee + ' kcal'], ['Target', T.kcal + ' kcal'], ['Protein', T.prot + ' g'], ['Carbs', T.carb + ' g'], ['Fat', T.fat + ' g'], ['Sugar cap', T.sugar + ' g'], ['Fibre aim', T.fibre + ' g']]
+    setH($('fd-readout'), [['BMR', T.bmr + ' kcal'], ['Maintenance', T.tdee + ' kcal'], ['Base', T.base + ' kcal'], ['Target', T.kcal + ' kcal'], ['Protein', T.prot + ' g'], ['Carbs', T.carb + ' g'], ['Fat', T.fat + ' g'], ['Sugar cap', T.sugar + ' g'], ['Fibre aim', T.fibre + ' g']]
       .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join(''));
     const p = normProfile(profileFile());
-    const rate = p.goal < 0 ? (T.tdee - T.kcal) * 7 / 7700 : (T.kcal - T.tdee) * 7 / 7700;
+    // the plan's gap is on base: the week's carry-over moves single days, not the week
+    const rate = p.goal < 0 ? (T.tdee - T.base) * 7 / 7700 : (T.base - T.tdee) * 7 / 7700;
     const dir = p.goal < 0 ? 'loss' : 'gain';
     setH($('fd-math'), p.goal === 0
       ? 'Eating at maintenance: ' + T.tdee + ' kcal. Weight should hold steady.'
-      : 'A ' + Math.abs(T.tdee - T.kcal) + ' kcal daily gap projects to roughly <b>' + r1(Math.abs(rate)) + ' kg of ' + dir + ' a week</b>. Weigh in at the same time each morning and judge it on the weekly average, not one reading.');
+      : 'A ' + Math.abs(T.tdee - T.base) + ' kcal daily gap projects to roughly <b>' + r1(Math.abs(rate)) + ' kg of ' + dir + ' a week</b>. Weigh in at the same time each morning and judge it on the weekly average, not one reading.');
     const fatG = Math.round(p.drinkFat * p.weight), dryFatG = Math.round(p.fat * p.weight);
     setH($('fd-drinknote'), 'Mark a day <b>Drinking</b> and ' + Math.round(p.drinkKcal) + ' kcal are held back before carbohydrate takes the remainder, with fat dropping from ' + dryFatG + ' g to ' + fatG + ' g. Alcohol is neither protein, carbohydrate nor fat, so its calories come out of no macro: leave them in and the carb target keeps its old figure while quietly becoming unreachable. <b>Log the drink as an entry as normal</b>; this reserves the room, it does not record it.');
   }
@@ -673,7 +741,7 @@
       '<div class="band top fd-top"><div class="in fd-in">' +
       '<div class="fd-date"><button type="button" class="fd-nav" id="fd-prev" aria-label="Previous day">‹</button><p class="fd-dl" id="fd-dl" aria-live="polite"></p><button type="button" class="fd-nav" id="fd-next" aria-label="Next day">›</button></div>' +
       '<div class="fd-dt" role="group" aria-label="Day type"><button type="button" id="fd-dry" aria-pressed="true">Dry</button><button type="button" id="fd-drink" aria-pressed="false">Drinking</button><span id="fd-dtnote"></span></div>' +
-      '<section class="fd-head" id="fd-head" data-state="under" aria-live="polite"><p class="fd-hl" id="fd-hl">Calories remaining</p><p class="fd-big" id="fd-hb">0</p><p class="fd-hc" id="fd-hc"></p></section>' +
+      '<section class="fd-head" id="fd-head" data-state="under" aria-live="polite"><p class="fd-hl" id="fd-hl">Calories remaining</p><p class="fd-big" id="fd-hb">0</p><p class="fd-hc" id="fd-hc"></p><p class="fd-hadj" id="fd-hadj"></p></section>' +
       '<p class="fd-pline" id="fd-pline"></p>' +
       '</div></div>' +
       '<div class="band fd-body"><div class="in fd-in">' +
@@ -702,7 +770,7 @@
       '</div></section>' +
       '<section class="fd-card"><div class="fd-hrow"><h3 id="fd-logh">Today\'s log</h3><span class="fd-lab" id="fd-count"></span></div>' +
       '<div id="fd-log"></div><div class="fd-totals" id="fd-totals"></div><p class="fd-note warn" id="fd-un" hidden></p></section>' +
-      '<section class="fd-card"><div class="fd-hrow"><h3>Last 7 days</h3><span class="fd-lab">Line = target</span></div><div class="fd-week" id="fd-week"></div></section>' +
+      '<section class="fd-card"><div class="fd-hrow"><h3>Last 7 days</h3><span class="fd-lab">Line = target</span></div><div class="fd-week" id="fd-week"></div><p class="fd-note" id="fd-wnote" hidden></p></section>' +
       '<details class="fd-det" id="fd-setup"><summary>Body, activity &amp; targets</summary><div class="fd-dbody">' +
       '<div class="fd-grid2">' +
       '<label class="f">Weight (kg)<input id="fd-pw" type="number" inputmode="decimal" step="0.1"></label>' +
@@ -732,7 +800,7 @@
       '<div id="fd-mlprev" class="fd-mlprev" hidden></div>' +
       '</div>' +
       '</div></details>' +
-      '<p class="fd-foot">Mifflin-St Jeor BMR × activity, adjusted for goal. Protein and fat set per kg bodyweight; carbs take the remainder. Estimates, not medical advice.</p>' +
+      '<p class="fd-foot">Mifflin-St Jeor BMR × activity, adjusted for goal. Protein and fat set per kg bodyweight; carbs take the remainder. Calories over or under on earlier days of the week (Monday to Sunday) move the rest of the week\'s targets, at most ' + CARRY_MAX + ' kcal a day. Estimates, not medical advice.</p>' +
       '</div></div>';
 
     $('fd-prev').addEventListener('click', () => goDay(shiftDay(day, -1)));
@@ -808,6 +876,7 @@
     totals: totals,
     week: week,
     calc: (profile, drinking) => calc(normProfile(profile), drinking), // pure, for tests
+    CARRY_MAX: CARRY_MAX,
     count: LIB.length,
   };
 })();
