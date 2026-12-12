@@ -25,9 +25,34 @@
   const DEFAULTS = { sex: 'male', age: 30, weight: 75, height: 175, act: 1.40, goal: -20, prot: 2.0, fat: 0.8, drinkKcal: 200, drinkFat: 0.65 };
   const PKEYS = Object.keys(DEFAULTS);
 
-  const LIB = (P.FOODS || []).map((f, i) => ({ id: 'L' + i, name: f[0], unit: f[1], basis: f[2], kcal: f[3], p: f[4], c: f[5], f: f[6], s: f[7], cui: f[8], g: f[9] || null }));
+  /* P.FOODS rows (tools/build_foods.py): [name, unit, basis, kcal, p, c, f, s|null, cuisine, serve|null, src, group|null,
+     est 0|1, how|null]. Old 10-field rows still load: src 0, no group, est 0. s null = the source publishes no sugar.
+     g = serve: grams (ml for drinks) of one serving for "ea" rows, a normal portion in the row's unit for "g"/"ml". */
+  const LIB = (P.FOODS || []).map((f, i) => ({ id: 'L' + i, name: String(f[0] == null ? '' : f[0]), unit: f[1], basis: f[2], kcal: f[3], p: f[4], c: f[5], f: f[6],
+    s: f[7] == null ? null : f[7], cui: f[8], g: f[9] || null, src: Number.isInteger(f[10]) ? f[10] : 0, grp: f[11] || null, est: f[12] ? 1 : 0, how: f[13] || null }));
   const CUISINES = P.CUISINES || [];
+  const FOOD_SRC = Array.isArray(P.FOOD_SRC) ? P.FOOD_SRC : [];
   const GROUP_BREAK = ['Western', 'Drinks']; // dishes | cheat day | ingredients
+  const BROWSE_MAX = 150, SEARCH_MAX = 40;
+
+  /* ---------------- search keys ---------------- */
+  /* lower case, accents off; "join" drops every apostrophe and punctuation mark ("McDonald's" → "mcdonalds",
+     "6-inch" → "6inch"), "space" turns punctuation other than apostrophes into spaces ("6 inch"). A food's key holds
+     both forms of name + cuisine + group, so a query word matches either way. */
+  const fold = (s) => String(s == null ? '' : s).normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const normJoin = (s) => fold(s).replace(/[^\p{L}\p{N}\s]+/gu, '').replace(/\s+/g, ' ').trim();
+  const normSpace = (s) => fold(s).replace(/['‘’`]+/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const keys = new WeakMap();
+  function keyOf(f) {
+    let k = keys.get(f);
+    if (!k) {
+      const all = f.name + ' ' + (f.cui || '') + ' ' + (f.grp || '');
+      const nj = normJoin(f.name), ns = normSpace(f.name);
+      k = { hay: normJoin(all) + ' | ' + normSpace(all), name: nj, words: (nj + ' ' + ns).split(' ').filter(Boolean) };
+      keys.set(f, k);
+    }
+    return k;
+  }
 
   /* ---------------- dates ---------------- */
   const keyToDate = (k) => { const a = k.split('-').map(Number); return new Date(a[0], a[1] - 1, a[2]); };
@@ -122,6 +147,7 @@
   let root = null;
   let day = P.dayKey();
   let cuisine = null;
+  let group = null; // null = "All" within the chosen cuisine
   let picked = null;
   const $ = (id) => document.getElementById(id);
   /* replace a section only when it changed: the store emits on every sync, and rebuilding under a thumb loses the tap */
@@ -294,44 +320,116 @@
     box.innerHTML = CUISINES.map((c) => '<button type="button" class="fd-chip" data-c="' + esc(c) + '" aria-pressed="' + (c === cuisine) + '">' + esc(c) + '</button>' + (GROUP_BREAK.includes(c) ? '<span class="fd-sep"></span>' : '')).join('');
     const on = box.querySelector('.fd-chip[aria-pressed="true"]');
     if (on) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+    renderGroups();
+  }
+  /* the chosen cuisine's groups (Chains: brands), in order of first appearance */
+  function groupsOf(c) {
+    const out = [];
+    if (c) LIB.forEach((f) => { if (f.cui === c && f.grp && !out.includes(f.grp)) out.push(f.grp); });
+    return out;
+  }
+  function renderGroups() {
+    const box = $('fd-grps');
+    const gs = groupsOf(cuisine);
+    if (group != null && !gs.includes(group)) group = null;
+    box.hidden = !gs.length;
+    box.setAttribute('aria-label', gs.length ? 'Groups in ' + cuisine : 'Groups');
+    box.innerHTML = gs.length ? '<button type="button" class="fd-chip" data-g="" aria-pressed="' + (group == null) + '">All</button>' +
+      gs.map((g) => '<button type="button" class="fd-chip" data-g="' + esc(g) + '" aria-pressed="' + (g === group) + '">' + esc(g) + '</button>').join('') : '';
+    const on = box.querySelector('.fd-chip[aria-pressed="true"]');
+    if (on && group != null) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+    else box.scrollLeft = 0;
   }
   function basisLabel(f) {
     return f.unit === 'ea' ? (f.g ? 'per serve (' + f.g + ' g)' : 'per serve') : 'per ' + f.basis + ' ' + f.unit;
   }
+  /* every query word must be in name + cuisine + group; rank: name starts with the whole query, then a name word
+     starts with the first query word, then the rest; list order inside each rank */
+  function search(list, q) {
+    const qj = normJoin(q);
+    const need = qj.split(' ').filter(Boolean);
+    const first = need[0] || '';
+    const hits = [];
+    list.forEach((f, i) => {
+      const k = keyOf(f);
+      if (!need.every((w) => k.hay.includes(w))) return;
+      const rank = k.name.startsWith(qj) ? 0 : k.words.some((w) => w.startsWith(first)) ? 1 : 2;
+      hits.push({ f: f, i: i, rank: rank });
+    });
+    return hits.sort((a, b) => a.rank - b.rank || a.i - b.i).map((h) => h.f);
+  }
   function renderResults(q) {
     const el = $('fd-results');
-    $('fd-catnote').innerHTML = cuisine === 'Franchise'
-      ? '<p class="fd-note warn">Mixed sourcing. Nando\'s, McDonald\'s, KFC and Kenny Rogers figures come from published nutrition data; the rest are estimates built from comparable items, because those chains do not publish full macros everywhere. Treat every line as ±15% and overwrite any you can check against a receipt or in-store label.</p>'
+    $('fd-catnote').innerHTML = cuisine === 'Chains'
+      ? '<p class="fd-note">Each chain\'s own published figures where it publishes them. Tap an item to see its source. Recipes and portions change, so the label in the store wins.</p>'
       : '';
-    q = String(q || '').trim().toLowerCase();
-    if (!q && !cuisine) { el.innerHTML = ''; el.hidden = true; return; }
+    q = String(q || '').trim();
+    if (!normJoin(q) && !cuisine) { el.innerHTML = ''; el.hidden = true; return; }
     el.hidden = false;
     let hits = allFoods();
     if (cuisine) hits = hits.filter((f) => f.cui === cuisine);
-    if (q) hits = hits.filter((f) => (f.name + ' ' + (f.cui || '')).toLowerCase().includes(q));
-    hits = hits.slice(0, cuisine && !q ? 150 : 25);
+    if (cuisine && group != null) hits = hits.filter((f) => f.grp === group);
+    let more = '';
+    if (normJoin(q)) hits = search(hits, q).slice(0, SEARCH_MAX);
+    else if (group == null && hits.length > BROWSE_MAX) {
+      more = '<p class="fd-more" role="status">Showing ' + BROWSE_MAX + ' of ' + hits.length + '. Pick a chip or search.</p>';
+      hits = hits.slice(0, BROWSE_MAX);
+    }
     if (!hits.length) { el.innerHTML = '<p class="fd-none">No match: use "Enter manually".</p>'; return; }
-    const showCui = !cuisine;
-    el.innerHTML = hits.map((f) => '<button type="button" data-id="' + esc(f.id) + '"><span class="fd-grow"><span class="fd-rn">' + esc(f.name) + '</span>' +
-      (showCui ? '<span class="fd-cui">' + esc(f.cui || 'My foods') + '</span>' : '') + '</span><span class="fd-k">' + r0(num(f.kcal)) + ' kcal<br>' + esc(basisLabel(f)) + '</span></button>').join('');
+    const label = (f) => {
+      if (!cuisine) return f.cui ? f.cui + (f.grp ? ' · ' + f.grp : '') : 'My foods';
+      return group == null ? f.grp || '' : '';
+    };
+    el.innerHTML = more + hits.map((f) => {
+      const lab = label(f);
+      return '<button type="button" data-id="' + esc(f.id) + '"><span class="fd-grow"><span class="fd-rn">' + esc(f.name) + '</span>' +
+        (lab ? '<span class="fd-cui">' + esc(lab) + '</span>' : '') + '</span><span class="fd-k">' + r0(num(f.kcal)) + ' kcal<br>' + esc(basisLabel(f)) + '</span></button>';
+    }).join('');
+  }
+  const isLib = (f) => String(f.id).startsWith('L');
+  const noSugar = (f) => isLib(f) && f.s == null; // a library row whose source publishes no sugar
+  const httpsUrl = (u) => typeof u === 'string' && u.startsWith('https://') ? u : null;
+  const stop = (t) => { t = String(t).trim(); return /[.!?]$/.test(t) ? t : t + '.'; }; // a note ends with a full stop
+  /* the small line under the preview: where the figures come from */
+  function sourceLine(f) {
+    const parts = [];
+    if (!isLib(f)) parts.push('Your own figures (My foods).');
+    else if (!f.src) parts.push('Old Macro Ledger figure: source not recorded, treat as an estimate.');
+    else {
+      const s = Array.isArray(FOOD_SRC[f.src]) ? FOOD_SRC[f.src] : null;
+      if (!s) parts.push('Source not recorded.');
+      else {
+        const url = httpsUrl(s[1]);
+        const lab = url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(s[0]) + '</a>' : esc(s[0]);
+        const meta = [s[2], s[4] ? 'read ' + s[4] : null].filter((x) => x != null && x !== '').map(esc).join(', ');
+        parts.push('Source: ' + lab + (meta ? ' (' + meta + ')' : '') + '.');
+      }
+      if (f.est) parts.push(f.how ? 'Estimate: ' + esc(stop(f.how)) : 'Estimate.');
+    }
+    if (f.how && (!f.est || !f.src)) parts.push((f.est ? 'Estimate: ' : 'Note: ') + esc(stop(f.how)));
+    if (noSugar(f)) parts.push('No sugar figure published.');
+    return parts.join(' ');
   }
   function pick(id) {
     picked = allFoods().find((f) => String(f.id) === id) || null;
     const box = $('fd-picked');
     if (!picked) { box.hidden = true; return; }
     const f = picked, basis = num(f.basis) || 1;
+    const ea = f.unit === 'ea', serve = num(f.g) > 0 ? num(f.g) : 0;
+    const start = !ea && serve ? serve : basis;
     box.hidden = false;
     box.innerHTML = '<div class="fd-ph"><b>' + esc(f.name) + '</b><button type="button" class="fd-btn ghost" id="fd-pcancel">Cancel</button></div>' +
-      '<label class="f">Amount (' + (f.unit === 'ea' ? 'servings' : esc(f.unit)) + ')<input id="fd-pqty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(basis) + '"></label>' +
-      '<div class="fd-pg"><span>' + (f.unit === 'ea' && f.g ? 'One serving is about <b>' + esc(f.g) + ' g</b>' : '') + '</span><span id="fd-pgrams"></span></div>' +
+      '<label class="f">Amount (' + (ea ? 'servings' : esc(f.unit)) + ')<input id="fd-pqty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(start) + '"></label>' +
+      '<div class="fd-pg"><span>' + (ea && serve ? 'One serving is about <b>' + esc(serve) + ' g</b>' : !ea && serve ? 'A normal serve is about <b>' + esc(serve) + ' ' + esc(f.unit) + '</b>' : '') + '</span><span id="fd-pgrams"></span></div>' +
       '<div class="fd-prev" id="fd-pprev"></div>' +
+      '<p class="fd-src">' + sourceLine(f) + '</p>' +
       '<button type="button" class="done fd-add" id="fd-padd">Add to log</button>';
     const qty = $('fd-pqty');
     const upd = () => {
       const n = parseFloat(qty.value) || 0, k = n / basis;
-      $('fd-pprev').innerHTML = [['kcal', r0(num(f.kcal) * k)], ['P', r1(num(f.p) * k)], ['C', r1(num(f.c) * k)], ['F', r1(num(f.f) * k)], ['sugar', r1(num(f.s) * k)]]
+      $('fd-pprev').innerHTML = [['kcal', r0(num(f.kcal) * k)], ['P', r1(num(f.p) * k)], ['C', r1(num(f.c) * k)], ['F', r1(num(f.f) * k)], ['sugar', noSugar(f) ? '–' : r1(num(f.s) * k)]]
         .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join('');
-      $('fd-pgrams').innerHTML = f.unit === 'ea' && f.g ? '<b>' + r0(n * f.g) + ' g</b> total' : '';
+      $('fd-pgrams').innerHTML = ea && serve ? '<b>' + r0(n * serve) + ' g</b> total' : '';
     };
     qty.addEventListener('input', upd);
     upd();
@@ -344,8 +442,8 @@
       const k = n / basis;
       addEntry({
         name: f.name,
-        qty: f.unit === 'ea' ? r1(n) + ' × serving' + (f.g ? ' · ' + r0(n * f.g) + ' g' : '') : r1(n) + ' ' + f.unit,
-        kcal: num(f.kcal) * k, p: num(f.p) * k, c: num(f.c) * k, f: num(f.f) * k, s: num(f.s) * k,
+        qty: ea ? r1(n) + ' × serving' + (serve ? ' · ' + r0(n * serve) + ' g' : '') : r1(n) + ' ' + f.unit,
+        kcal: num(f.kcal) * k, p: num(f.p) * k, c: num(f.c) * k, f: num(f.f) * k, s: num(f.s) * k, // no sugar figure → 0
       });
       P.toast('Added ' + f.name + '.');
       box.hidden = true; picked = null;
@@ -586,7 +684,7 @@
       '<div id="fd-panelib" class="fd-pane">' +
       '<input type="search" id="fd-search" class="fd-in-search" placeholder="Search pho, katsu, dumplings, oats…" autocomplete="off" aria-label="Search foods">' +
       '<div id="fd-recentw" hidden><p class="fd-lab">Recent</p><div class="fd-chips" id="fd-recent"></div></div>' +
-      '<div><p class="fd-lab">Browse: kitchens · takeaway &amp; drinks · ingredients</p><div class="fd-chips fd-scroller" id="fd-cuis"></div></div>' +
+      '<div><p class="fd-lab">Browse: kitchens · takeaway &amp; drinks · ingredients</p><div class="fd-chips fd-scroller" id="fd-cuis"></div><div class="fd-chips fd-scroller fd-grps" id="fd-grps" role="group" hidden></div></div>' +
       '<div id="fd-catnote"></div><div class="fd-results" id="fd-results" hidden></div><div class="fd-picked" id="fd-picked" hidden></div>' +
       '</div>' +
       '<div id="fd-paneman" class="fd-pane" hidden>' +
@@ -643,13 +741,19 @@
     $('fd-drink').addEventListener('click', () => setDayType('drinking'));
     $('fd-search').addEventListener('input', (e) => {
       // typing is the stronger intent: drop the kitchen filter so a search looks across the whole library
-      if (e.target.value.trim() && cuisine) { cuisine = null; renderCuisines(); }
+      if (e.target.value.trim() && cuisine) { cuisine = null; group = null; renderCuisines(); }
       renderResults(e.target.value);
     });
     $('fd-cuis').addEventListener('click', (e) => {
       const b = e.target.closest('.fd-chip'); if (!b) return;
       cuisine = cuisine === b.dataset.c ? null : b.dataset.c;
+      group = null; // a new cuisine starts on "All"
       renderCuisines(); renderResults($('fd-search').value);
+    });
+    $('fd-grps').addEventListener('click', (e) => {
+      const b = e.target.closest('.fd-chip'); if (!b || !cuisine) return;
+      group = b.dataset.g ? b.dataset.g : null;
+      renderGroups(); renderResults($('fd-search').value);
     });
     $('fd-results').addEventListener('click', (e) => { const b = e.target.closest('button[data-id]'); if (b) pick(b.dataset.id); });
     $('fd-recent').addEventListener('click', (e) => {
