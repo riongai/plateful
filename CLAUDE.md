@@ -250,17 +250,57 @@ scoring), bodyweight sets score `r/1000`, as the page's `bestFor`.
 
 ## Food: targets, weekly carry-over, groups, search, source line
 
-- **Base target:** `calc()` (Macro Ledger's maths, drinking days included) gives each day's base(d). The profile
-  line, the sugar cap and the fibre aim stay on base.
+- **Base target:** `calc(p, drinking, maint?, bmrFloor?)` (Macro Ledger's maths, drinking days included) gives each
+  day's base(d) from maintenance × (1 + goal). `maint` replaces BMR × activity (the week's maintenance U, below). The
+  floor is protein×4 + fat×9 + 40 + the drinking reserve, so a steep deficit can't squeeze the reserve; while the
+  week's maintenance comes from the measured chain (`bmrFloor` = in use, or U ≠ F in a not-ready week easing back) it
+  is also never below the Mifflin-St Jeor BMR (`atBmr` says so). With the formula (U = F) the floors are the macro
+  floor only. The profile line, the sugar cap and the fibre aim stay on base.
+- **Measured maintenance** (Training's research card `research/cards/2026-12-13-adaptive-maintenance.md`; every
+  constant is one named constant at the top of that code in `js/food.js`, a judgement unless its comment says
+  otherwise). The profile's `adapt` (1 measured when ready, the default; 0 formula only; a number because
+  `normProfile` skips booleans) is the switch, "Maintenance" in the profile form after "Weekly activity".
+  - F = BMR × activity. U, the maintenance used, is set once per Monday–Sunday week from data up to the Sunday
+    before; every day of the week shares it and today's data never moves today's target.
+  - Window: the 28 days (`MAINT_WINDOW`) ending that Sunday, starting no earlier than the first day with any food
+    entry or weigh-in. N = its days. A complete food day has food logged totalling ≥ half that day's *formula* base
+    (no circularity); empty and under-half days are left out of the intake mean I, their weigh-ins still count.
+  - r = least-squares slope of `bw` (kg > 0) on day number over the window's weigh-ins. Measured Mm = I − r ×
+    `KCAL_PER_KG` (7,000; the "daily gap" projection uses it too). Range = ± 2 × SE(r) × 7,000, rounded to 10.
+  - Ready: N ≥ 21, complete food days ≥ ceil(0.75 N), weigh-ins ≥ ceil(10 + (N − 21) × 2/7) (12 at 28), and ≥ 3
+    weigh-ins in each of the window's first and last 7 days.
+  - V = F + w × (Mm − F), w = min(0.7, complete food days ÷ 28): never all measured. Not ready: V = F.
+  - U moves at most 100 kcal from last week's U, then stays within 0.85–1.25 × F. **Recomp guard:** with ≥ 2 waist
+    readings ≥ 14 days apart in the window, a waist slope ≤ 0 and weight flat (|r × 7| ≤ 0.1 kg a week), U doesn't go
+    below last week's (`guard`; the step and bound flags are then false).
+  - The chain starts at the first week with any day file (U = F before it), memoised until a day file or the
+    profile changes. There's no profile history: a profile change recalculates the whole chain on the new profile.
+    **Not built:** the card's "hold for 7 days after a change of more than 150 kcal" needs profile history.
+  - Watch active energy is never used for the target; Progress → Recovery says so under its active energy chart.
+  - Food → readout: the Maintenance cell shows U as "Maintenance (measured)" when in use, "(formula)", or "(easing
+    to formula)" in a week that isn't ready after measured weeks (U steps back by ≤ 100). `fd-maint` under it says
+    which and why: not ready, the rule in words and the counts up to last Sunday (the needed figures only once the
+    window is a full 28 days; "It updates each Monday."); ready, the measured figure ± range with the food days,
+    intake, weight trend and "70% measured, 30% formula (…)", plus the step, bound, guard and BMR lines when they
+    applied, and a muted recomp line ("trust the waist"); or "Measured maintenance is off in the profile above."
+    The foot text (`fd-foot`) follows `adapt`: with formula only it doesn't mention measured maintenance.
+  - Test fixture: `../tests/fixtures/maint-sample.json` (`--extra`, made-up numbers, viewed with `?now=`); which
+    week shows which case is in `../tests/README.md`.
 - **Weekly carry-over** (Monday–Sunday): for day k, each finished day of its week (Monday up to the day before k)
   adds base(d) − eaten(d) to the carry (+ = under). A day with nothing logged, under half of base(d) logged, or
   whose file isn't on the phone adds 0. k's own intake never moves k's target. adj = carry ÷ days left (k to
   Sunday inclusive), rounded to 5, limited to ±`CARRY_MAX` (300 kcal, an estimate: a judgement in Training's research
   card `2026-12-13-calorie-carry-over.md`, not a finding; directive 21). What the limit
   holds back stays in the week's balance for later days and drops at Monday's reset. Target = base + adj, then the
-  floor (protein×4 + fat×9 + 40); protein and fat don't move, carbs take the difference, a drinking day keeps its
-  reserve. `P.food.targets(k)` → `{kcal (adjusted), base, adj, carry, daysLeft, limited, floored, prot, carb, fat,
-  sugar, fibre, reserve, drinking, bmr, tdee, partial}`, or `null` with no `profile.json`. `partial` counts the
+  floor (protein×4 + fat×9 + 40 + the drinking reserve, and BMR while maintenance comes from the measured chain); protein and
+  fat don't move, carbs take the difference, a drinking day keeps its reserve. `P.food.targets(k)` → `{kcal (adjusted), base, adj, carry, daysLeft, limited, floored, floorBy ('macros'|'bmr'|null),
+  prot, carb, fat, sugar, fibre, reserve, drinking, atBmr, bmr, tdee (= U, the week's maintenance), tdeeFormula (F),
+  partial, maint}`, or `null` with no `profile.json`. `maint` = `{used, formula, measured|null, range|null, ready,
+  adapt, inUse, bmrFloor, blend|null, days, foodDays, weighIns, firstWeek, lastWeek, spanDays, intake, rateKgWk, weight (the
+  trend's value at the window's end), waistCmWk, stepped, bounded, guard, from, to, need: {days, foodDays, weighIns,
+  ends, endDays}}` (kcal rounded; `measured` is filled when ready even with adapt 0, for information). With adj 0 the
+  figures are `calc`'s as they are. The carry-over's days share k's U (same week). `P.food.calc(profile, drinking,
+  maint?, bmrFloor?)`, `P.food.KCAL_PER_KG`, `P.food.MAINT` (the constants). `partial` counts the
   finished days of the week that were counted as on target because under half was logged (empty days aren't).
 - **Food tab:** when adj ≠ 0 the headline says so ("Target 2,085: 50 less, carried from earlier this week.", plus
   the limit or floor when either applied), and "1 day this week counted as on target (under half logged)." when
@@ -270,6 +310,10 @@ scoring), bodyweight sets score `r/1000`, as the page's `bestFor`.
   with base, since the carry-over moves single days, not the week's budget. There's no profile history: after a
   profile change, the week's earlier days are recalculated on the new base (which can also change which days count
   as under half logged).
+- **Waist (recomp cross-check):** Today → Bodyweight has an optional "Waist (cm)" (40–250) saved as `waist` exactly
+  the way `bw` is (re-reads the file, changes only its key, clearing removes it; commit `waist <day>`), with the
+  card's measuring hint. Progress → Body and food draws it under bodyweight (dots with a line, tap for the day),
+  "No waist measurements yet." when empty, and "Trust a change of more than about 1 cm that holds for 2–3 weeks."
 
 - **Group chips:** a cuisine with grouped rows (Chains: brands; Malaysian: Rice, Noodles, Lauk (sides)…) gets a second
   chip row, "All" then the groups in order of first appearance, scrolling sideways in its own box. Choosing a
@@ -280,20 +324,24 @@ scoring), bodyweight sets score `r/1000`, as the page's `bestFor`.
   clears the cuisine chip; a chip tapped after typing filters the search.
 - **Pick sheet:** `g`/`ml` rows with `serve` pre-fill it ("A normal serve is about 150 g"). Under the preview a
   muted source line from `P.FOOD_SRC` (label linked only for `https://` URLs, `noopener noreferrer`), "Estimate:
-  <how>" for estimates, "Note: <how>" otherwise, the old-table line for src 0, and "No sugar figure published."
-  with "–" in the preview when `s` is null (the entry stores `s: 0`). All of it escaped.
+  <how>" for estimates, "Note: <how>" otherwise, the old-table line for src 0, and "No sugar figure."
+  with "–" in the preview when `s` is null (the entry stores `s: 0`). All of it escaped. An `ea` row's serving shows
+  in ml for the Drinks, Coffee & tea and Juice bar kitchens, a Drinks group, or "<n> ml" in the name, never for a
+  3-in-1 / "3 dalam 1", a name giving grams, a bowl, frozen yoghurt, or a serving (after the last comma) that is a
+  sachet, powder or spoonful; grams otherwise. The table doesn't record the unit,
+  so chain drinks stay in grams until `tools/build_foods.py` records it. The headline caption's numbers have thousands separators.
 
 ## Data files (in `../app-data/`)
 
 ```
-profile.json                  {sex, age, height, weight, act, goal, prot, fat, drinkKcal, drinkFat}
+profile.json                  {sex, age, height, weight, act, goal, prot, fat, drinkKcal, drinkFat, adapt?: 1|0}
 program/current.json          {block, start}
 program/blocks/<id>.json      read-only in the app
 program/proposals/<id>.json   read-only; <id>.review.json is written by the app
 log/<block>/w<wk>-<sid>.json  {docs: {...}, done?}
 log/old/<YYYY-MM-DD>.json     {by, entries: [{name, lib, sets: [{w, r}], unit, notes}]}  read-only
-days/YYYY-MM/YYYY-MM-DD.json  {food: [{id, name, qty, kcal, p, c, f, s, at}], drinking?, bw?, sleep?: {h, wakes},
-                               morning?: [names done], note?}
+days/YYYY-MM/YYYY-MM-DD.json  {food: [{id, name, qty, kcal, p, c, f, s, at}], drinking?, bw?, waist? (cm),
+                               sleep?: {h, wakes}, morning?: [names done], note?}
 foods/custom.json             {items: [...]}     foods/recent.json {items: [...]}
 library/custom.json           {items: [...]}     the user's own exercises
 cards/*.md, reviews/*.md      read-only

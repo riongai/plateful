@@ -21,8 +21,9 @@
      which follow each write on the store's own 4 s timer with a little jitter, stay at least 1.2 s apart. */
   const GAP_MS = 1300;
 
-  /* Macro Ledger's neutral placeholders (DEFAULT_STATE.profile, minus pregnancy). No real person's numbers. */
-  const DEFAULTS = { sex: 'male', age: 30, weight: 75, height: 175, act: 1.40, goal: -20, prot: 2.0, fat: 0.8, drinkKcal: 200, drinkFat: 0.65 };
+  /* Macro Ledger's neutral placeholders (DEFAULT_STATE.profile, minus pregnancy). No real person's numbers.
+     adapt: 1 = measured maintenance once there's enough data, 0 = formula only (a number: normProfile skips booleans). */
+  const DEFAULTS = { sex: 'male', age: 30, weight: 75, height: 175, act: 1.40, goal: -20, prot: 2.0, fat: 0.8, drinkKcal: 200, drinkFat: 0.65, adapt: 1 };
   const PKEYS = Object.keys(DEFAULTS);
 
   /* P.FOODS rows (tools/build_foods.py): [name, unit, basis, kcal, p, c, f, s|null, cuisine, serve|null, src, group|null,
@@ -78,29 +79,186 @@
   }
 
   /* ---------------- maths: Macro Ledger's targets(), pregnancy removed ---------------- */
-  function calc(p, drinking) {
+  const bmrOf = (p) => 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'male' ? 5 : -161);
+  const formulaOf = (p) => bmrOf(p) * p.act;
+  /* maint: optional maintenance (kcal) replacing BMR × activity. bmrFloor: the week's maintenance comes from the
+     measured chain, so the base never goes below the Mifflin-St Jeor BMR (with the formula, the macro floor only). */
+  function calc(p, drinking, maint, bmrFloor) {
     drinking = !!drinking;
-    const bmr = 10 * p.weight + 6.25 * p.height - 5 * p.age + (p.sex === 'male' ? 5 : -161);
-    const tdee = bmr * p.act;
+    const bmr = bmrOf(p);
+    const tdee = maint != null && isFinite(maint) ? maint : bmr * p.act;
     const goal = p.goal;
     let kcal = tdee * (1 + goal / 100);
     const prot = Math.round(p.prot * p.weight);
     // Fat is the only macro worth moving for a drink: protein is load-bearing and carbohydrate fuels the session.
     const fat = Math.round((drinking ? p.drinkFat : p.fat) * p.weight);
-    const floor = prot * 4 + fat * 9 + 40;
+    // Alcohol's calories belong to no macro: held back before carbohydrate takes the remainder. The reserve is part
+    // of the floor, so a steep deficit can't squeeze it.
+    const want = drinking ? Math.max(0, Math.round(p.drinkKcal)) : 0;
+    const macroFloor = prot * 4 + fat * 9 + 40 + want;
+    const floor = bmrFloor ? Math.max(macroFloor, bmr) : macroFloor;
+    const atBmr = !!bmrFloor && kcal < floor && bmr > macroFloor;
     kcal = Math.max(kcal, floor);
-    // Alcohol's calories belong to no macro: held back before carbohydrate takes the remainder.
-    const reserve = drinking
-      ? Math.min(Math.max(0, Math.round(p.drinkKcal)), Math.max(0, kcal - prot * 4 - fat * 9))
-      : 0;
-    const carb = Math.max(0, Math.round((kcal - reserve - prot * 4 - fat * 9) / 4));
+    const reserve = drinking ? Math.min(want, Math.max(0, kcal - prot * 4 - fat * 9)) : 0;
+    let carb = Math.max(0, Math.round((kcal - reserve - prot * 4 - fat * 9) / 4));
     // reserve stays inside base: the day's calorie ceiling does not move, only how the macros under it split.
-    const base = Math.round((prot * 4 + fat * 9 + carb * 4 + reserve) / 5) * 5;
+    let base = Math.round((prot * 4 + fat * 9 + carb * 4 + reserve) / 5) * 5;
+    // rounding to 5 must not take a measured base under BMR
+    while (bmrFloor && base < bmr) { carb++; base = Math.round((prot * 4 + fat * 9 + carb * 4 + reserve) / 5) * 5; }
     // WHO caps free sugars at 10% of energy, so the reference line moves with the calorie target.
     const sugar = Math.round(base * 0.10 / 4);
     return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal: base, base: base,
       prot: prot, carb: carb, fat: fat, sugar: sugar, fibre: Math.round(base / 1000 * 14),
-      drinking: drinking, reserve: reserve };
+      drinking: drinking, reserve: reserve, atBmr: atBmr };
+  }
+
+  /* ---------------- measured maintenance (adaptive) ----------------
+     Maintenance U for day k is set once per Monday–Sunday week, from data up to the Sunday before k's Monday, so
+     every day of a week shares it (the carry-over stays consistent) and today's data never moves today's target.
+     - F = BMR × activity (the formula).
+     - Window: the MAINT_WINDOW days ending that Sunday, starting no earlier than the first day with any food entry
+       or weigh-in (days before the user started aren't missing days). N = days in it.
+     - Complete food day: food logged and total ≥ half of that day's formula base (calc on F, drinking respected:
+       no circularity). Empty and under-half days are left out of the intake mean I; weigh-ins on them still count.
+     - r: least-squares slope of bw (kg > 0) against day number over the window's weigh-ins, kg/day.
+     - Measured Mm = I − r × KCAL_PER_KG; ± RANGE_SE standard errors of r, × KCAL_PER_KG, is the shown range.
+     - Ready: N ≥ MAINT_MIN_DAYS, complete food days ≥ ceil(MAINT_FOOD_SHARE × N), weigh-ins ≥
+       ceil(MAINT_WEIGHINS + (N − MAINT_MIN_DAYS) × MAINT_WEIGHINS_WEEK / 7), and ≥ MAINT_END_WEIGHINS weigh-ins in
+       both the first and the last MAINT_END_DAYS days of the window.
+     - V = F + w × (Mm − F), w = min(MAINT_BLEND_MAX, complete food days ÷ MAINT_BLEND_DAYS); not ready: V = F.
+     - U moves at most MAINT_STEP from last week's U, then stays within MAINT_LO–MAINT_HI × F. Recomp guard: with
+       ≥ 2 waist readings ≥ GUARD_WAIST_SPAN days apart, a waist slope ≤ 0 and weight flat (|r × 7| ≤ GUARD_FLAT),
+       U doesn't go below last week's U.
+     - The chain starts at the first week with any day file (U = F before it) and is worked out week by week,
+       memoised until a day file or the profile changes. There's no profile history: after a profile change the
+       whole chain is recalculated on the new profile, like the carry-over.
+     - While maintenance comes from the measured chain (in use, or a not-ready week easing back to the formula),
+       base and target never go below BMR.
+     - Not built: the card's "hold for 7 days after a change of more than 150 kcal" needs profile history.
+     Watch active energy is never used here. */
+  // Every number below is from Training's research card research/cards/2026-12-13-adaptive-maintenance.md and is a
+  // judgement there unless a note says otherwise. Change the values here; the logic doesn't need touching.
+  const KCAL_PER_KG = 7000;        // kcal per kg of weight change; also the "daily gap" projection. Judgement (Hall 2008 and CALERIE put lean people below 7,700)
+  const MAINT_WINDOW = 28;         // days in the window, ending the Sunday before the week. Judgement
+  const MAINT_MIN_DAYS = 21;       // the window needs at least this many days since the first data. Judgement
+  const MAINT_FOOD_SHARE = 0.75;   // complete food days needed: ceil(share × days). Judgement
+  const MAINT_WEIGHINS = 10;       // weigh-ins needed at MAINT_MIN_DAYS days… Judgement
+  const MAINT_WEIGHINS_WEEK = 2;   // …plus this many for each further 7 days (12 at 28). Judgement
+  const MAINT_END_DAYS = 7;        // the window's first and last this-many days… Judgement
+  const MAINT_END_WEIGHINS = 3;    // …each need this many weigh-ins. Judgement
+  const MAINT_BLEND_DAYS = 28;     // w = complete food days ÷ this… Judgement
+  const MAINT_BLEND_MAX = 0.7;     // …capped here: never all measured. Judgement
+  const MAINT_STEP = 100;          // kcal: the most U moves in a week. Judgement
+  const MAINT_LO = 0.85;           // U stays at or above this × the formula… Judgement
+  const MAINT_HI = 1.25;           // …and at or below this × the formula. Judgement
+  const GUARD_FLAT = 0.1;          // kg a week: weight this flat counts as flat for the recomp guard. Judgement
+  const GUARD_WAIST_SPAN = 14;     // days from the first to the last waist reading the guard needs. Judgement
+  const RANGE_SE = 2;              // the shown range is ± this many standard errors of the weight slope. Judgement
+  const round10 = (n) => Math.round(n / 10) * 10;
+  const posNum = (v) => { if (v === null || v === '' || typeof v === 'boolean') return NaN; const n = Number(v); return isFinite(n) && n > 0 ? n : NaN; };
+  /* least squares of [x, y] pairs: slope b and its standard error (null under 3 points) */
+  function lsq(pts) {
+    const n = pts.length;
+    if (n < 2) return null;
+    let mx = 0, my = 0;
+    pts.forEach((q) => { mx += q[0]; my += q[1]; });
+    mx /= n; my /= n;
+    let sxx = 0, sxy = 0;
+    pts.forEach((q) => { sxx += (q[0] - mx) * (q[0] - mx); sxy += (q[0] - mx) * (q[1] - my); });
+    if (!(sxx > 0)) return null;
+    const b = sxy / sxx, a = my - b * mx;
+    let se = null;
+    if (n >= 3) { let ssr = 0; pts.forEach((q) => { const e = q[1] - a - b * q[0]; ssr += e * e; }); se = Math.sqrt(ssr / (n - 2) / sxx); }
+    return { b: b, a: a, se: se };
+  }
+  /* memo: dropped whenever a day file or the profile changes (store events, plus this module's own writes, which
+     change the mirror before the store emits) */
+  let gen = 0;
+  const bump = () => { gen++; };
+  P.store.on('days/', bump);
+  P.store.on('profile.json', bump);
+  let memo = { gen: -1 };
+  function memoNow() {
+    if (memo.gen === gen) return memo;
+    const keys = P.store.list('days/').map((p) => (/(\d{4}-\d{2}-\d{2})\.json$/.exec(p) || [])[1]).filter(Boolean).sort();
+    let firstData = null;
+    for (let i = 0; i < keys.length && !firstData; i++) {
+      const f = dayFile(keys[i]);
+      if (f && ((Array.isArray(f.food) && f.food.some(isObj)) || posNum(f.bw) > 0)) firstData = keys[i];
+    }
+    memo = { gen: gen, byP: new Map(), firstWeek: keys.length ? weekStart(keys[0]) : null, firstData: firstData };
+    return memo;
+  }
+  /* one week's figures; prevU = last week's used maintenance */
+  function weekMaint(p, F, mon, prevU, adaptOn, firstData) {
+    const to = shiftDay(mon, -1);
+    let from = shiftDay(mon, -MAINT_WINDOW);
+    if (firstData && firstData > from) from = firstData;
+    const days = [];
+    if (firstData) for (let d = from; d <= to; d = shiftDay(d, 1)) days.push(d);
+    const N = days.length;
+    let n = 0, sum = 0;
+    const pts = [], wpts = [];
+    days.forEach((d, i) => {
+      const t = totals(d);
+      if (t.n && t.kcal >= calc(p, isDrinking(d)).base / 2) { n++; sum += t.kcal; }
+      const f = dayFile(d);
+      const bw = f ? posNum(f.bw) : NaN, wa = f ? posNum(f.waist) : NaN;
+      if (bw > 0) pts.push([i, bw]);
+      if (wa > 0) wpts.push([i, wa]);
+    });
+    const Nn = Math.max(N, MAINT_MIN_DAYS);
+    const need = { days: MAINT_MIN_DAYS, foodDays: Math.ceil(MAINT_FOOD_SHARE * Nn - 1e-9),
+      weighIns: Math.ceil(MAINT_WEIGHINS + (Nn - MAINT_MIN_DAYS) * MAINT_WEIGHINS_WEEK / 7 - 1e-9), ends: MAINT_END_WEIGHINS, endDays: MAINT_END_DAYS };
+    const firstWk = pts.filter((q) => q[0] < MAINT_END_DAYS).length, lastWk = pts.filter((q) => q[0] >= N - MAINT_END_DAYS).length;
+    const fit = lsq(pts);
+    const span = pts.length ? pts[pts.length - 1][0] - pts[0][0] : 0;
+    const ready = N >= MAINT_MIN_DAYS && n >= need.foodDays && pts.length >= need.weighIns && firstWk >= MAINT_END_WEIGHINS && lastWk >= MAINT_END_WEIGHINS && !!fit;
+    const I = n ? sum / n : null;
+    const Mm = ready ? I - fit.b * KCAL_PER_KG : null;
+    const w = Math.min(MAINT_BLEND_MAX, n / MAINT_BLEND_DAYS);
+    const V = ready ? F + w * (Mm - F) : F;
+    const wfit = wpts.length >= 2 && wpts[wpts.length - 1][0] - wpts[0][0] >= GUARD_WAIST_SPAN ? lsq(wpts) : null;
+    const guardOn = ready && !!wfit && wfit.b <= 0 && Math.abs(fit.b * 7) <= GUARD_FLAT;
+    let U = F, stepped = false, bounded = false, guard = false;
+    if (adaptOn) {
+      const s = Math.min(Math.max(V, prevU - MAINT_STEP), prevU + MAINT_STEP);
+      stepped = s !== V;
+      U = Math.min(Math.max(s, F * MAINT_LO), F * MAINT_HI);
+      bounded = U !== s;
+      // the scale may under-read fat loss in a recomp: don't lower maintenance this week
+      if (guardOn && U < prevU) { U = prevU; guard = true; stepped = bounded = false; }
+    }
+    const inUse = adaptOn && ready;
+    /* the BMR floor holds whenever the week's maintenance comes from the measured chain: in use, or easing back to
+       the formula after measured weeks. With the formula (U = F) the floors are exactly the old ones. */
+    const bmrFloor = inUse || U !== F;
+    return { U: U, F: F, inUse: inUse, bmrFloor: bmrFloor, api: {
+      used: r0(U), formula: r0(F), measured: ready ? r0(Mm) : null,
+      range: ready && fit.se != null ? round10(RANGE_SE * fit.se * KCAL_PER_KG) : null,
+      ready: ready, adapt: adaptOn ? 1 : 0, inUse: inUse, blend: ready ? Math.round(w * 1000) / 1000 : null,
+      days: N, foodDays: n, weighIns: pts.length, firstWeek: firstWk, lastWeek: lastWk, spanDays: span,
+      intake: I == null ? null : r0(I), rateKgWk: fit ? Math.round(fit.b * 7 * 1000) / 1000 : null,
+      weight: fit ? r1(fit.a + fit.b * (N - 1)) : pts.length ? r1(pts[0][1]) : null,
+      waistCmWk: wfit ? Math.round(wfit.b * 7 * 100) / 100 : null,
+      stepped: stepped, bounded: bounded, guard: guard, bmrFloor: bmrFloor, from: N ? from : null, to: to, need: need } };
+  }
+  /* the maintenance for k's week: {U (exact), F, inUse, bmrFloor, api (rounded, for display and other tabs)} */
+  function maintFor(p, k) {
+    const M = memoNow();
+    const pk = JSON.stringify(p);
+    let weeks = M.byP.get(pk);
+    if (!weeks) { weeks = new Map(); M.byP.set(pk, weeks); }
+    const mon = weekStart(k);
+    if (weeks.has(mon)) return weeks.get(mon);
+    const F = formulaOf(p), adaptOn = p.adapt !== 0;
+    if (!adaptOn) { const r = weekMaint(p, F, mon, F, false, M.firstData); weeks.set(mon, r); return r; }
+    const first = M.firstWeek;
+    let w = first && first < mon ? first : mon, prevU = F;
+    if (first) for (let x = shiftDay(mon, -7); x >= first; x = shiftDay(x, -7)) if (weeks.has(x)) { w = shiftDay(x, 7); prevU = weeks.get(x).U; break; }
+    let r = null;
+    for (; w <= mon; w = shiftDay(w, 7)) { r = weekMaint(p, F, w, prevU, true, M.firstData); weeks.set(w, r); prevU = r.U; }
+    return r;
   }
   /* ---------------- weekly carry-over (directive 21) ----------------
      Calories carry over inside a Monday–Sunday week. Each finished day of k's week (Monday up to the day before k)
@@ -117,12 +275,15 @@
   /* Monday of k's week, and how many days are left in it counting k (Monday 7 … Sunday 1) */
   function weekStart(k) { return shiftDay(k, -((keyToDate(k).getDay() + 6) % 7)); }
   function daysLeftOf(k) { return 7 - (keyToDate(k).getDay() + 6) % 7; }
+  /* a day's base on its week's maintenance (the formula, or the measured chain's U) */
+  function baseCalc(p, d, M) { M = M || maintFor(p, d); return calc(p, isDrinking(d), M.U, M.bmrFloor); }
   /* a day with something logged but under half of its base: counted as on target, and flagged as such */
-  function isPartial(p, d) { const t = totals(d); return t.n > 0 && t.kcal < calc(p, isDrinking(d)).base / 2; }
-  function carryFor(p, k) {
+  function isPartial(p, d) { const t = totals(d); return t.n > 0 && t.kcal < baseCalc(p, d).base / 2; }
+  /* the finished days of k's week share k's maintenance M */
+  function carryFor(p, k, M) {
     let carry = 0, partial = 0;
     for (let d = weekStart(k); d < k; d = shiftDay(d, 1)) {
-      const b = calc(p, isDrinking(d)).base, t = totals(d);
+      const b = baseCalc(p, d, M).base, t = totals(d);
       if (!t.n) continue;
       if (t.kcal < b / 2) { partial++; continue; }
       carry += b - t.kcal;
@@ -130,20 +291,26 @@
     return { carry: carry, partial: partial };
   }
   function adjusted(p, k) {
-    const T = calc(p, isDrinking(k));
+    const M = maintFor(p, k);
+    const T = calc(p, isDrinking(k), M.U, M.bmrFloor);
     const daysLeft = daysLeftOf(k);
-    const cf = carryFor(p, k), carry = r0(cf.carry);
+    const cf = carryFor(p, k, M), carry = r0(cf.carry);
     const raw = round5(carry / daysLeft);
     const want = Math.max(-CARRY_MAX, Math.min(CARRY_MAX, raw));
-    const floor = T.prot * 4 + T.fat * 9 + 40;
+    const more = { carry: carry, daysLeft: daysLeft, partial: cf.partial, limited: raw !== want, tdeeFormula: r0(M.F), maint: M.api };
+    // nothing to carry: calc's own figures, as they are (re-deriving carbs from the rounded base can be 1 g off)
+    if (!want) return Object.assign(T, more, { adj: 0, floored: false, floorBy: null });
+    const bmr = bmrOf(p);
+    const macroFloor = T.prot * 4 + T.fat * 9 + 40 + T.reserve; // the reserve is inside the floor: it always fits
+    const floor = M.bmrFloor ? Math.max(macroFloor, bmr) : macroFloor;
     let kcal = Math.max(T.base + want, floor);
-    // a drinking day keeps its reserve (calc's own clamp, in case the floor leaves less room than that)
     const reserve = T.drinking ? Math.min(T.reserve, Math.max(0, kcal - T.prot * 4 - T.fat * 9)) : 0;
-    const carb = Math.max(0, Math.round((kcal - reserve - T.prot * 4 - T.fat * 9) / 4));
+    let carb = Math.max(0, Math.round((kcal - reserve - T.prot * 4 - T.fat * 9) / 4));
     kcal = Math.round((T.prot * 4 + T.fat * 9 + carb * 4 + reserve) / 5) * 5;
-    const adj = kcal - T.base;
-    return Object.assign(T, { kcal: kcal, carb: carb, reserve: reserve, adj: adj, carry: carry, daysLeft: daysLeft, partial: cf.partial,
-      limited: raw !== want, floored: T.base + want < floor });
+    while (M.bmrFloor && kcal < bmr) { carb++; kcal = Math.round((T.prot * 4 + T.fat * 9 + carb * 4 + reserve) / 5) * 5; }
+    const floored = T.base + want < floor;
+    return Object.assign(T, more, { kcal: kcal, carb: carb, reserve: reserve, adj: kcal - T.base,
+      floored: floored, floorBy: floored ? (M.bmrFloor && bmr > macroFloor ? 'bmr' : 'macros') : null });
   }
   /* API: null until there is a profile.json. kcal is the day's adjusted target; base the unadjusted one. */
   function targets(k) { const p = profileFile(); return p ? adjusted(normProfile(p), k) : null; }
@@ -174,6 +341,7 @@
     if (fn(d) === false) return Promise.resolve(true);
     let p;
     try { p = P.store.put(P.dayPath(k), d, msg); } catch (e) { return Promise.resolve(saveFailed(e)); }
+    bump(); // measured maintenance reads day files: drop its memo now, not when the store's event arrives
     return p.then(() => true, saveFailed);
   }
   function putFile(path, fn, msg) {
@@ -237,6 +405,7 @@
     renderLog(t, today);
     renderWeek(today);
     renderReadout(T);
+    renderMaint(T);
     renderRecent();
   }
   /* the first-run card waits for the first pull, so a profile still on its way doesn't flash it */
@@ -269,14 +438,14 @@
     if (left < 0) {
       state = 'over'; lab = 'Over target';
       big = '+' + r0(-left);
-      cap = r0(t.kcal) + ' eaten against a ' + T.kcal + ' kcal target.';
+      cap = fmtK(t.kcal) + ' eaten against a ' + fmtK(T.kcal) + ' kcal target.';
     } else if (left <= T.kcal * 0.06) {
       state = 'close';
       big = r0(left);
-      cap = 'On target: ' + r0(t.kcal) + ' of ' + T.kcal + ' kcal logged.';
+      cap = 'On target: ' + fmtK(t.kcal) + ' of ' + fmtK(T.kcal) + ' kcal logged.';
     } else {
       big = r0(left);
-      cap = r0(t.kcal) + ' of ' + T.kcal + ' kcal logged.';
+      cap = fmtK(t.kcal) + ' of ' + fmtK(T.kcal) + ' kcal logged.';
     }
     $('fd-head').dataset.state = state;
     $('fd-hl').textContent = lab;
@@ -290,7 +459,7 @@
     const part = T.partial ? T.partial + (T.partial === 1 ? ' day' : ' days') + ' this week counted as on target (under half logged).' : '';
     if (!T.adj) return part;
     let s = 'Target ' + fmtK(T.kcal) + ': ' + fmtK(Math.abs(T.adj)) + (T.adj < 0 ? ' less' : ' more') + ', carried from earlier this week.';
-    if (T.floored) s += ' Held at the lowest target that still fits your protein and fat.';
+    if (T.floored) s += T.floorBy === 'bmr' ? ' Held at your BMR (' + fmtK(T.bmr) + '): a target set from your logged maintenance never goes below it.' : ' Held at the lowest target that still fits your protein and fat.';
     else if (T.limited) {
       const bal = fmtK(Math.abs(T.carry)) + ' kcal ' + (T.carry < 0 ? 'over' : 'under');
       s += ' Limited to ' + CARRY_MAX + ' a day: the week is ' + bal + ' so far, ' +
@@ -363,18 +532,74 @@
     wn.hidden = !flagged;
     wn.textContent = flagged ? '½ = ' + PART_TXT + '.' : '';
   }
+  /* which maintenance the readout shows: measured (in use), the formula, or on its way back to the formula after
+     measured weeks (not ready this week, so it steps back by at most MAINT_STEP a week) */
+  function maintLabel(M) {
+    if (M.inUse) return 'Maintenance (measured)';
+    return M.used === M.formula ? 'Maintenance (formula)' : 'Maintenance (easing to formula)';
+  }
   function renderReadout(T) {
-    setH($('fd-readout'), [['BMR', T.bmr + ' kcal'], ['Maintenance', T.tdee + ' kcal'], ['Base', T.base + ' kcal'], ['Target', T.kcal + ' kcal'], ['Protein', T.prot + ' g'], ['Carbs', T.carb + ' g'], ['Fat', T.fat + ' g'], ['Sugar cap', T.sugar + ' g'], ['Fibre aim', T.fibre + ' g']]
-      .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join(''));
+    setH($('fd-readout'), [['BMR', T.bmr + ' kcal'], [maintLabel(T.maint), T.tdee + ' kcal'], ['Base', T.base + ' kcal'], ['Target', T.kcal + ' kcal'], ['Protein', T.prot + ' g'], ['Carbs', T.carb + ' g'], ['Fat', T.fat + ' g'], ['Sugar cap', T.sugar + ' g'], ['Fibre aim', T.fibre + ' g']]
+      .map((x) => '<div><b>' + esc(x[1]) + '</b><span>' + esc(x[0]) + '</span></div>').join(''));
     const p = normProfile(profileFile());
     // the plan's gap is on base: the week's carry-over moves single days, not the week
-    const rate = p.goal < 0 ? (T.tdee - T.base) * 7 / 7700 : (T.base - T.tdee) * 7 / 7700;
+    const rate = p.goal < 0 ? (T.tdee - T.base) * 7 / KCAL_PER_KG : (T.base - T.tdee) * 7 / KCAL_PER_KG;
     const dir = p.goal < 0 ? 'loss' : 'gain';
     setH($('fd-math'), p.goal === 0
       ? 'Eating at maintenance: ' + T.tdee + ' kcal. Weight should hold steady.'
       : 'A ' + Math.abs(T.tdee - T.base) + ' kcal daily gap projects to roughly <b>' + r1(Math.abs(rate)) + ' kg of ' + dir + ' a week</b>. Weigh in at the same time each morning and judge it on the weekly average, not one reading.');
     const fatG = Math.round(p.drinkFat * p.weight), dryFatG = Math.round(p.fat * p.weight);
     setH($('fd-drinknote'), 'Mark a day <b>Drinking</b> and ' + Math.round(p.drinkKcal) + ' kcal are held back before carbohydrate takes the remainder, with fat dropping from ' + dryFatG + ' g to ' + fatG + ' g. Alcohol is neither protein, carbohydrate nor fat, so its calories come out of no macro: leave them in and the carb target keeps its old figure while quietly becoming unreachable. <b>Log the drink as an entry as normal</b>; this reserves the room, it does not record it.');
+  }
+  const pctTxt = (x) => Math.round(x * 100) + '%';
+  /* the note under the readout: which maintenance is used and why; every figure from T.maint (escaped) */
+  function maintText(T) {
+    const M = T.maint, p = normProfile(profileFile());
+    if (!M.adapt) {
+      return { main: 'Maintenance is the formula\'s ' + fmtK(M.formula) + ' (Mifflin-St Jeor × ' + p.act.toFixed(2) + '). Measured maintenance is off in the profile above.' };
+    }
+    if (!M.ready) {
+      const nd = M.need;
+      const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
+      // the rule in words, from the constants
+      const wks = MAINT_MIN_DAYS % 7 ? MAINT_MIN_DAYS + ' days' : MAINT_MIN_DAYS / 7 + ' weeks';
+      const share = Number.isInteger(MAINT_FOOD_SHARE * 4) ? MAINT_FOOD_SHARE * 4 + ' days in 4' : pctTxt(MAINT_FOOD_SHARE) + ' of days';
+      const wr = MAINT_WEIGHINS / MAINT_MIN_DAYS;
+      const wtxt = wr >= 0.4 && wr <= 0.6 ? 'a weigh-in on about half the days' : MAINT_WEIGHINS + ' weigh-ins in ' + MAINT_MIN_DAYS + ' days';
+      let s = 'Maintenance is the formula\'s ' + fmtK(M.formula) + ' until there\'s enough of your own data. It needs at least ' + wks +
+        ' of it: food fully logged on ' + share + ', and ' + wtxt + ', including ' + MAINT_END_WEIGHINS + ' in the first and the last week. ';
+      // the counts run to last Sunday; with a full window the needs are final, before that only the rule is
+      if (M.days >= MAINT_WINDOW) {
+        s += 'In the ' + M.days + ' days to last Sunday: ' + plural(M.foodDays, 'complete food day', 'complete food days') + ' (' + nd.foodDays + ' needed) and ' +
+          plural(M.weighIns, 'weigh-in', 'weigh-ins') + ' (' + nd.weighIns + ' needed), ' + M.firstWeek + ' in the first week and ' + M.lastWeek + ' in the last.';
+      } else {
+        s += 'So far, up to last Sunday: ' + plural(M.foodDays, 'complete food day', 'complete food days') + ' and ' + plural(M.weighIns, 'weigh-in', 'weigh-ins') +
+          ' over ' + plural(M.days, 'day', 'days') + (M.days >= MAINT_MIN_DAYS ? ' (' + M.firstWeek + ' in the first week, ' + M.lastWeek + ' in the last)' : '') + '.';
+      }
+      s += ' It updates each Monday. Log food on most days and weigh in each morning.';
+      if (M.used !== M.formula) s += ' This week it is still ' + fmtK(M.used) + ', moving back to the formula by at most ' + MAINT_STEP + ' kcal a week.';
+      if (T.atBmr) s += ' Base held at your BMR (' + fmtK(T.bmr) + ') while it does.';
+      return { main: s };
+    }
+    const r = M.rateKgWk;
+    const wt = Math.abs(r) < 0.005 ? 'weight steady' : 'weight ' + (r < 0 ? 'down ' : 'up ') + Math.abs(r).toFixed(2) + ' kg a week';
+    let s = 'Maintenance ' + fmtK(M.used) + ': measured ' + fmtK(round10(M.measured)) + (M.range != null ? ' ± ' + fmtK(M.range) : '') +
+      ' from your log (' + M.foodDays + ' complete food days averaging ' + fmtK(M.intake) + ' kcal; ' + wt + ' over ' + M.spanDays + ' days, ' +
+      M.weighIns + ' weigh-ins), ' + Math.round(M.blend * 100) + '% measured, ' + (100 - Math.round(M.blend * 100)) + '% formula (' + fmtK(M.formula) + '). It updates each Monday.';
+    if (M.stepped) s += ' Moved the most it can in a week (' + MAINT_STEP + ' kcal).';
+    if (M.bounded) s += ' Held between ' + pctTxt(MAINT_LO) + ' and ' + pctTxt(MAINT_HI) + ' of the formula.';
+    if (M.guard) s += ' The scale may be under-reading fat loss (waist holding or shrinking while weight is flat), so maintenance isn\'t lowered this week.';
+    if (T.atBmr) s += ' Base held at your BMR (' + fmtK(T.bmr) + '): a target set from your logged maintenance never goes below it.';
+    return { main: s, sub: 'In a recomp the scale understates fat loss, so this figure can read low. If your waist is shrinking while weight holds steady, trust the waist.' };
+  }
+  function renderMaint(T) {
+    const m = maintText(T);
+    setH($('fd-maint'), '<p class="fd-note">' + esc(m.main) + '</p>' + (m.sub ? '<p class="fd-src">' + esc(m.sub) + '</p>' : ''));
+    // the foot follows the switch: with formula only, it doesn't say maintenance is measured
+    $('fd-foot').textContent = (T.maint.adapt
+      ? 'Maintenance is measured from your logged food and weight trend once there\'s enough (at least ' + MAINT_MIN_DAYS + ' days), and is Mifflin-St Jeor BMR × activity until then; the target is maintenance adjusted for goal.'
+      : 'Mifflin-St Jeor BMR × activity, adjusted for goal (measured maintenance is off).') +
+      ' Protein and fat set per kg bodyweight; carbs take the remainder. Calories over or under on earlier days of the week (Monday to Sunday) move the rest of the week\'s targets, at most ' + CARRY_MAX + ' kcal a day. Estimates, not medical advice.';
   }
   function renderRecent() {
     const items = itemsOf('foods/recent.json').slice(0, 6);
@@ -408,8 +633,21 @@
     if (on && group != null) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
     else box.scrollLeft = 0;
   }
+  /* the unit of an "ea" row's serving weight. The food table doesn't record it, so this guesses: ml for the Drinks,
+     Coffee & tea and Juice bar kitchens, a Drinks group, or "375 ml" in the name; never for a 3-in-1 mix, a name
+     giving grams ("(20 g)"), or a serving (the part after the last comma, "1 sachet") that is a sachet or powder:
+     "Kopi (… 1 sachet creamer), 1 cup" is still a cup; nor for bowls, frozen yoghurt or a spoonful. Grams otherwise. Chain drinks (Starbucks, Coffee Bean…) stay
+     in grams for now: the proper fix is recording the serving unit in tools/build_foods.py, a later change. */
+  const DRINK_CUI = ['Drinks', 'Coffee & tea', 'Juice bar'];
+  // also not drinks, though in those kitchens: bowls, frozen yoghurt, a teaspoon of sugar
+  const NOT_ML_NAME = /3 dalam 1|3-in-1|\d\s*g\b|\bbowl\b|frozen yoghurt/i, NOT_ML_SERVE = /sachet|powder|teaspoon|tablespoon|\btsp\b|\btbsp\b/i;
+  const serveUnit = (f) => {
+    if (f.unit === 'ml') return 'ml';
+    if (NOT_ML_NAME.test(f.name) || NOT_ML_SERVE.test(f.name.split(',').pop())) return 'g';
+    return DRINK_CUI.includes(f.cui) || f.grp === 'Drinks' || /\d\s*ml\b/i.test(f.name) ? 'ml' : 'g';
+  };
   function basisLabel(f) {
-    return f.unit === 'ea' ? (f.g ? 'per serve (' + f.g + ' g)' : 'per serve') : 'per ' + f.basis + ' ' + f.unit;
+    return f.unit === 'ea' ? (f.g ? 'per serve (' + f.g + ' ' + serveUnit(f) + ')' : 'per serve') : 'per ' + f.basis + ' ' + f.unit;
   }
   /* every query word must be in name + cuisine + group; rank: name starts with the whole query, then a name word
      starts with the first query word, then the rest; list order inside each rank */
@@ -475,7 +713,7 @@
       if (f.est) parts.push(f.how ? 'Estimate: ' + esc(stop(f.how)) : 'Estimate.');
     }
     if (f.how && (!f.est || !f.src)) parts.push((f.est ? 'Estimate: ' : 'Note: ') + esc(stop(f.how)));
-    if (noSugar(f)) parts.push('No sugar figure published.');
+    if (noSugar(f)) parts.push('No sugar figure.');
     return parts.join(' ');
   }
   function pick(id) {
@@ -483,12 +721,12 @@
     const box = $('fd-picked');
     if (!picked) { box.hidden = true; return; }
     const f = picked, basis = num(f.basis) || 1;
-    const ea = f.unit === 'ea', serve = num(f.g) > 0 ? num(f.g) : 0;
+    const ea = f.unit === 'ea', serve = num(f.g) > 0 ? num(f.g) : 0, su = serveUnit(f);
     const start = !ea && serve ? serve : basis;
     box.hidden = false;
     box.innerHTML = '<div class="fd-ph"><b>' + esc(f.name) + '</b><button type="button" class="fd-btn ghost" id="fd-pcancel">Cancel</button></div>' +
       '<label class="f">Amount (' + (ea ? 'servings' : esc(f.unit)) + ')<input id="fd-pqty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(start) + '"></label>' +
-      '<div class="fd-pg"><span>' + (ea && serve ? 'One serving is about <b>' + esc(serve) + ' g</b>' : !ea && serve ? 'A normal serve is about <b>' + esc(serve) + ' ' + esc(f.unit) + '</b>' : '') + '</span><span id="fd-pgrams"></span></div>' +
+      '<div class="fd-pg"><span>' + (ea && serve ? 'One serving is about <b>' + esc(serve) + ' ' + su + '</b>' : !ea && serve ? 'A normal serve is about <b>' + esc(serve) + ' ' + esc(f.unit) + '</b>' : '') + '</span><span id="fd-pgrams"></span></div>' +
       '<div class="fd-prev" id="fd-pprev"></div>' +
       '<p class="fd-src">' + sourceLine(f) + '</p>' +
       '<button type="button" class="done fd-add" id="fd-padd">Add to log</button>';
@@ -497,7 +735,7 @@
       const n = parseFloat(qty.value) || 0, k = n / basis;
       $('fd-pprev').innerHTML = [['kcal', r0(num(f.kcal) * k)], ['P', r1(num(f.p) * k)], ['C', r1(num(f.c) * k)], ['F', r1(num(f.f) * k)], ['sugar', noSugar(f) ? '–' : r1(num(f.s) * k)]]
         .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join('');
-      $('fd-pgrams').innerHTML = ea && serve ? '<b>' + r0(n * serve) + ' g</b> total' : '';
+      $('fd-pgrams').innerHTML = ea && serve ? '<b>' + r0(n * serve) + ' ' + su + '</b> total' : '';
     };
     qty.addEventListener('input', upd);
     upd();
@@ -510,7 +748,7 @@
       const k = n / basis;
       addEntry({
         name: f.name,
-        qty: ea ? r1(n) + ' × serving' + (serve ? ' · ' + r0(n * serve) + ' g' : '') : r1(n) + ' ' + f.unit,
+        qty: ea ? r1(n) + ' × serving' + (serve ? ' · ' + r0(n * serve) + ' ' + su : '') : r1(n) + ' ' + f.unit,
         kcal: num(f.kcal) * k, p: num(f.p) * k, c: num(f.c) * k, f: num(f.f) * k, s: num(f.s) * k, // no sugar figure → 0
       });
       P.toast('Added ' + f.name + '.');
@@ -559,10 +797,10 @@
   }
 
   /* ---- profile ---- */
-  const FIELDS = { 'fd-pw': 'weight', 'fd-ph': 'height', 'fd-pa': 'age', 'fd-psex': 'sex', 'fd-pact': 'act', 'fd-pgoal': 'goal', 'fd-pprot': 'prot', 'fd-pfat': 'fat', 'fd-pdk': 'drinkKcal', 'fd-pdf': 'drinkFat' };
+  const FIELDS = { 'fd-pw': 'weight', 'fd-ph': 'height', 'fd-pa': 'age', 'fd-psex': 'sex', 'fd-pact': 'act', 'fd-padapt': 'adapt', 'fd-pgoal': 'goal', 'fd-pprot': 'prot', 'fd-pfat': 'fat', 'fd-pdk': 'drinkKcal', 'fd-pdf': 'drinkFat' };
   /* sane ranges: a slip of the thumb (7582 kg) is refused and the field goes back to what was saved */
   const RANGE = { weight: [25, 400, 'Weight: 25–400 kg.'], height: [100, 250, 'Height: 100–250 cm.'], age: [10, 110, 'Age: 10–110.'], act: [1, 2.5, 'Activity: 1.0–2.5.'],
-    goal: [-50, 50, 'Goal: −50 to +50%.'], prot: [0, 5, 'Protein: 0–5 g/kg.'], fat: [0, 3, 'Fat: 0–3 g/kg.'], drinkKcal: [0, 3000, 'Drink allowance: 0–3000 kcal.'], drinkFat: [0, 3, 'Fat on drinking days: 0–3 g/kg.'] };
+    goal: [-50, 50, 'Goal: −50 to +50%.'], prot: [0, 5, 'Protein: 0–5 g/kg.'], fat: [0, 3, 'Fat: 0–3 g/kg.'], drinkKcal: [0, 3000, 'Drink allowance: 0–3000 kcal.'], drinkFat: [0, 3, 'Fat on drinking days: 0–3 g/kg.'], adapt: [0, 1, 'Maintenance: measured or formula.'] };
   function ensureOption(sel, val, label) {
     if (![...sel.options].some((o) => o.value === val)) { const o = document.createElement('option'); o.value = val; o.textContent = label; sel.appendChild(o); }
     sel.value = val;
@@ -574,6 +812,7 @@
       const key = FIELDS[id];
       if (key === 'act') ensureOption(el, p.act.toFixed(2), p.act.toFixed(2) + ' (your own)');
       else if (key === 'goal') ensureOption(el, String(p.goal), (p.goal > 0 ? '+' : '') + p.goal + '%');
+      else if (key === 'adapt') el.value = p.adapt === 0 ? '0' : '1'; // anything but 0 means measured
       else el.value = String(p[key]);
     });
   }
@@ -587,11 +826,12 @@
       const rg = RANGE[key];
       if (!isFinite(v) || (rg && (v < rg[0] || v > rg[1]))) { $('fd-pmsg').textContent = rg ? rg[2] + ' Not saved.' : 'Not a number. Not saved.'; syncProfileInputs(true); return; }
       $('fd-pmsg').textContent = '';
-      np[key] = v; // Macro Ledger used parseFloat(v)||old, which made "Maintain" (0) impossible to pick
+      np[key] = key === 'adapt' ? (v === 0 ? 0 : 1) : v; // Macro Ledger used parseFloat(v)||old, which made "Maintain" (0) impossible to pick
     }
     np.configured = true;
     let pr;
     try { pr = P.store.put('profile.json', np, 'profile'); } catch (e) { saveFailed(e); return; }
+    bump(); // the mirror changed now; the store's own event comes after the phone has it
     pr.catch(saveFailed);
     render();
   }
@@ -672,8 +912,11 @@
         stat('Importing the profile…');
         const cur = profileFile();
         const np = Object.assign({}, cur || {}, normProfile(B.profile), { configured: true });
+        // Macro Ledger has no maintenance switch: keep the one already chosen here
+        if (!(isObj(B.profile) && 'adapt' in B.profile) && cur && 'adapt' in cur) np.adapt = normProfile(cur).adapt;
         let pr;
         try { pr = P.store.put('profile.json', np, 'profile (from Macro Ledger)').then(() => true, saveFailed); } catch (e) { pr = Promise.resolve(saveFailed(e)); }
+        bump();
         res.profile = await done(pr);
       }
       if (opt.custom && B.custom.length) {
@@ -705,6 +948,7 @@
         await gap();
         let pr;
         try { pr = P.store.put(P.dayPath(k), d, (n ? 'food ' : 'drinking ') + k + (n && dm ? ', drinking' : '') + ' (from Macro Ledger)').then(() => true, saveFailed); } catch (e) { pr = Promise.resolve(saveFailed(e)); }
+        bump();
         const ok = await done(pr);
         if (ok && n) { res.days++; res.entries += n; }
         if (!ok) break; // the phone refused a write: stop, a re-run picks up from here
@@ -779,6 +1023,7 @@
       '<label class="f">Sex<select id="fd-psex">' + opt('male', 'Male') + opt('female', 'Female') + '</select></label>' +
       '</div>' +
       '<label class="f">Weekly activity<select id="fd-pact">' + opt('1.30', 'Desk job, little walking, 0–2 sessions') + opt('1.40', 'Desk job + 3–4 hard sessions') + opt('1.50', 'Active job, or 5–6 sessions') + opt('1.65', 'Physical job + daily training') + '</select></label>' +
+      '<label class="f">Maintenance<select id="fd-padapt">' + opt('1', 'Measured from my log (once there\'s enough)') + opt('0', 'Formula only') + '</select></label>' +
       '<label class="f">Goal<select id="fd-pgoal">' + opt('-25', 'Aggressive fat loss (−25%)') + opt('-20', 'Fat loss (−20%)') + opt('-10', 'Slow fat loss (−10%)') + opt('0', 'Maintain') + opt('10', 'Lean gain (+10%)') + '</select></label>' +
       '<div class="fd-grid2">' +
       '<label class="f">Protein g/kg<input id="fd-pprot" type="number" inputmode="decimal" step="0.1"></label>' +
@@ -789,6 +1034,7 @@
       '<p class="fd-cmsg" id="fd-pmsg" role="status"></p>' +
       '<p class="fd-note" id="fd-drinknote"></p>' +
       '<div class="fd-readout" id="fd-readout"></div>' +
+      '<div class="fd-maint" id="fd-maint"></div>' +
       '<p class="fd-note" id="fd-math"></p>' +
       '<p class="fd-note warn"><b>About the sugar figure.</b> It counts <b>total</b> sugars: the sugar in fruit and milk as well as anything added. The 10%-of-calories cap it is measured against comes from the WHO guideline on <b>added</b> sugars, so fruit and milk push you toward a line they were never meant to count against. Read a day of whole fruit and yoghurt differently from the same number reached through soft drink. Whole foods use published composition data; restaurant dishes are estimated from what carries the sugar in them, because no chain publishes it.</p>' +
       '<div class="fd-ml-box"><h4>Bring in Macro Ledger</h4>' +
@@ -800,7 +1046,7 @@
       '<div id="fd-mlprev" class="fd-mlprev" hidden></div>' +
       '</div>' +
       '</div></details>' +
-      '<p class="fd-foot">Mifflin-St Jeor BMR × activity, adjusted for goal. Protein and fat set per kg bodyweight; carbs take the remainder. Calories over or under on earlier days of the week (Monday to Sunday) move the rest of the week\'s targets, at most ' + CARRY_MAX + ' kcal a day. Estimates, not medical advice.</p>' +
+      '<p class="fd-foot" id="fd-foot"></p>' +
       '</div></div>';
 
     $('fd-prev').addEventListener('click', () => goDay(shiftDay(day, -1)));
@@ -875,8 +1121,12 @@
     targets: targets,
     totals: totals,
     week: week,
-    calc: (profile, drinking) => calc(normProfile(profile), drinking), // pure, for tests
+    calc: (profile, drinking, maint, bmrFloor) => calc(normProfile(profile), drinking, maint, bmrFloor), // pure, for tests
     CARRY_MAX: CARRY_MAX,
+    KCAL_PER_KG: KCAL_PER_KG,
+    MAINT: { WINDOW: MAINT_WINDOW, MIN_DAYS: MAINT_MIN_DAYS, FOOD_SHARE: MAINT_FOOD_SHARE, WEIGHINS: MAINT_WEIGHINS, WEIGHINS_WEEK: MAINT_WEIGHINS_WEEK,
+      END_DAYS: MAINT_END_DAYS, END_WEIGHINS: MAINT_END_WEIGHINS, BLEND_DAYS: MAINT_BLEND_DAYS, BLEND_MAX: MAINT_BLEND_MAX, STEP: MAINT_STEP,
+      LO: MAINT_LO, HI: MAINT_HI, GUARD_FLAT: GUARD_FLAT, GUARD_WAIST_SPAN: GUARD_WAIST_SPAN, RANGE_SE: RANGE_SE },
     count: LIB.length,
   };
 })();

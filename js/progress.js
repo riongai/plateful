@@ -567,6 +567,15 @@
       h += chart({ pts: bw, line: avg, aria: 'Bodyweight: ' + bw.length + ' weigh-ins from ' + dm(bw[0].day) + ' to ' + dm(la.day) + '; 7-day average now ' + r1(la.v) + ' kg.', lastLabel: r1(la.v) + ' kg' }) +
         '<p class="pt" aria-live="polite">Tap the chart for a day. Dots are single weigh-ins; the line is the 7-day average.</p>';
     } else h += '<p class="sub">No bodyweight logged yet.</p>';
+    // waist: single readings, a line through them (Today, about weekly)
+    const wa = [];
+    keys.forEach((k) => { const f = P.store.get(P.dayPath(k)); const v = num(f && f.waist); if (v > 0) wa.push({ day: k, t: parseDay(k).getTime(), v: v, tip: dm(k) + ': waist ' + r1(v) + ' cm (day ' + k + ')' }); });
+    h += '<h3 class="wst">Waist</h3>';
+    if (wa.length) {
+      const lw = wa[wa.length - 1];
+      h += chart({ pts: wa, aria: 'Waist: ' + wa.length + (wa.length === 1 ? ' measurement' : ' measurements') + ' from ' + dm(wa[0].day) + ' to ' + dm(lw.day) + '; latest ' + r1(lw.v) + ' cm.', lastLabel: r1(lw.v) + ' cm' }) +
+        '<p class="pt" aria-live="polite">Tap a point for its day.</p><p class="sub small">Trust a change of more than about 1 cm that holds for 2–3 weeks.</p>';
+    } else h += '<p class="sub">No waist measurements yet.</p>';
     h += '</div><div><h3>Food, weekly average</h3>';
     const weeks = {};
     keys.forEach((k) => { const f = dayFood(k); if (!f.logged) return; const m = monday(k); (weeks[m] = weeks[m] || []).push({ k: k, f: f }); });
@@ -593,6 +602,8 @@
   /* ---------------- recovery: watch data (P.health) and typed sleep ----------------
      Plain numbers against the user's own recent average: no judgement words, no good/bad colours, no score. */
   const RDAYS = 28;
+  // the research card (Training's research/cards/2026-12-13-adaptive-maintenance.md): wrist estimates, not a food input
+  const AE_NOTE = 'Active energy is the watch\'s estimate from a wrist sensor and can be 30% or more out. It isn\'t used for food targets.';
   const CHD = []; // per day chart: [{x, tip}] for tap-to-source
   function dayChart(o) {
     const W = 340, H = 132, L = 34, R = 50, T = 14, B = 22;
@@ -657,7 +668,7 @@
         note: '<span class="rk"><i class="k-bt"></i>Typed on Today</span><span class="rk"><i class="k-bw"></i>From the watch</span>' },
       { title: 'Resting heart rate, bpm', f: (r) => r.rhr, fmt: (v) => String(Math.round(v)), int: true, tip: (r) => dm(r.k) + ': ' + (r.rhr == null ? 'no reading' : r.rhr + ' bpm (watch, daily mean)') },
       { title: 'HRV, ms (daily mean)', f: (r) => r.hrv, fmt: (v) => String(Math.round(v)), int: true, tip: (r) => dm(r.k) + ': ' + (r.hrv == null ? 'no reading' : r.hrv + ' ms (watch, mean of the day\'s readings)') },
-      { title: 'Active energy, kcal', bar: true, f: (r) => r.energy, fmt: (v) => String(Math.round(v)), int: true, cls: rows.map(() => 'bt'), tip: (r) => dm(r.k) + ': ' + (r.energy == null ? 'no reading' : r.energy + ' kcal (watch' + (r.k === today ? ', today so far' : '') + ')') },
+      { title: 'Active energy, kcal', bar: true, after: AE_NOTE, f: (r) => r.energy, fmt: (v) => String(Math.round(v)), int: true, cls: rows.map(() => 'bt'), tip: (r) => dm(r.k) + ': ' + (r.energy == null ? 'no reading' : r.energy + ' kcal (watch' + (r.k === today ? ', today so far' : '') + ')') },
     ];
     let h = '<div class="rec">';
     charts.forEach((c) => {
@@ -666,7 +677,7 @@
       if (!vals.some((v) => v != null)) { h += '<p class="sub">None in the last ' + RDAYS + ' days.</p></div>'; return; }
       h += dayChart({ days: rows.map((r) => r.k), vals: vals, bar: !!c.bar, int: !!c.int, cls: c.cls, fmt: c.fmt, tips: rows.map(c.tip),
         aria: c.title + ', ' + span + ': ' + count(c.f) + ' days with a value; latest ' + c.fmt(vals.filter((v) => v != null).slice(-1)[0]) + '.' }) +
-        (c.note ? '<p class="rkey">' + c.note + '</p>' : '') + '<p class="pt" aria-live="polite">Tap a day for its value and source.</p></div>';
+        (c.note ? '<p class="rkey">' + c.note + '</p>' : '') + '<p class="pt" aria-live="polite">Tap a day for its value and source.</p>' + (c.after ? '<p class="sub small">' + esc(c.after) + '</p>' : '') + '</div>';
     });
     h += '</div>';
     // 7-day vs 28-day averages, plain numbers

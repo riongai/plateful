@@ -138,6 +138,8 @@
 .fd-start p{font-size:15px}
 .fd-start .done{justify-self:start}
 .fd-foot{font-size:13px;color:var(--mut);text-align:center}
+.fd-maint{display:grid;gap:6px}
+.fd-maint p{margin:0}
 
 /* bring in Macro Ledger */
 .fd-ml-box{border-top:1px solid var(--line);padding-top:14px;display:grid;gap:10px}

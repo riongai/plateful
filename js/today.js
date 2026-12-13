@@ -1,6 +1,6 @@
 /* Today: the next session, last night's sleep (which decides the short day), the morning routine,
    food left today and bodyweight. Writes only its own keys of today's day file
-   (days/YYYY-MM/YYYY-MM-DD.json: sleep {h, wakes}, morning [names], bw); Food writes the same file. */
+   (days/YYYY-MM/YYYY-MM-DD.json: sleep {h, wakes}, morning [names], bw, waist); Food writes the same file. */
 (function () {
   'use strict';
   const P = window.P;
@@ -266,12 +266,13 @@
       '<a class="nb td-link" href="#/food">Log food</a>');
   }
 
-  /* ---------------- bodyweight ---------------- */
-  let bwTimer = null;
+  /* ---------------- bodyweight and waist ---------------- */
+  let bwTimer = null, waistTimer = null;
   function renderBw() {
     const k = P.dayKey();
     const d = dayFile(k);
     if (!focused('td-bw') && !bwTimer) { const v = d ? parseNum(d.bw) : NaN; $('td-bw').value = v > 0 ? String(v) : ''; }
+    if (!focused('td-waist') && !waistTimer) { const v = d ? parseNum(d.waist) : NaN; $('td-waist').value = v > 0 ? String(v) : ''; }
     const vals = [];
     for (let i = 0; i < 7; i++) { const f = dayFile(shift(k, -i)); const v = f ? parseNum(f.bw) : NaN; if (v > 0) vals.push(v); }
     setH($('td-bwavg'), vals.length >= 3
@@ -291,6 +292,22 @@
       if (d.bw === v) return false;
       d.bw = v;
     }, 'bw ' + k).then((ok) => { if (ok) st.textContent = 'Saved on phone'; });
+    renderBw();
+  }
+  /* the waist, written exactly like bw: re-read the file, change only `waist`, clearing removes the key */
+  function saveWaist() {
+    clearTimeout(waistTimer); waistTimer = null;
+    const k = P.dayKey();
+    const raw = $('td-waist').value.trim();
+    const v = raw === '' ? null : parseNum(raw);
+    const st = $('td-was');
+    if (raw !== '' && !(v >= 40 && v <= 250)) { st.textContent = 'Waist in cm, e.g. 84.5.'; return; }
+    st.textContent = '';
+    putDay(k, (d) => {
+      if (v === null) { if (!('waist' in d)) return false; delete d.waist; return; }
+      if (d.waist === v) return false;
+      d.waist = v;
+    }, 'waist ' + k).then((ok) => { if (ok) st.textContent = 'Waist saved on phone'; });
     renderBw();
   }
 
@@ -323,8 +340,10 @@
       '<ol class="td-ml" id="td-ml"></ol>' +
       '<p class="td-pinch" id="td-pinch"></p></section>' +
       '<section class="td-card"><h3>Food today</h3><div id="td-food"></div></section>' +
-      '<section class="td-card"><h3>Bodyweight</h3><div class="td-bwr"><label class="f">This morning (kg)<input id="td-bw" type="text" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="optional"></label><p class="td-bwavg" id="td-bwavg"></p></div>' +
-      '<p class="ss td-st" id="td-bws" role="status"></p></section>' +
+      '<section class="td-card"><h3>Bodyweight</h3><div class="td-bwr"><label class="f">This morning (kg)<input id="td-bw" type="text" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="optional"></label><p class="td-bwavg" id="td-bwavg"></p>' +
+      '<label class="f">Waist (cm)<input id="td-waist" type="text" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="optional"></label></div>' +
+      '<p class="ss td-st" id="td-bws" role="status"></p><p class="ss td-st" id="td-was" role="status"></p>' +
+      '<p class="td-hint">Waist: once a week, same morning before food: tape level halfway between your lowest rib and the top of your hip bone, snug but not squeezing, after a normal breath out. Measure twice and enter the average.</p></section>' +
       '</div></div>';
 
     $('td-h').addEventListener('input', () => { clearTimeout(sleepTimer); sleepTimer = setTimeout(saveSleep, 700); $('td-sls').textContent = '…'; });
@@ -333,6 +352,8 @@
     $('td-wp').addEventListener('click', () => { if (wakes < 20) { wakes++; $('td-w').textContent = String(wakes); $('td-wm').disabled = false; saveSleep(); } });
     $('td-bw').addEventListener('input', () => { clearTimeout(bwTimer); bwTimer = setTimeout(saveBw, 1000); $('td-bws').textContent = '…'; });
     $('td-bw').addEventListener('change', saveBw);
+    $('td-waist').addEventListener('input', () => { clearTimeout(waistTimer); waistTimer = setTimeout(saveWaist, 1000); $('td-was').textContent = '…'; });
+    $('td-waist').addEventListener('change', saveWaist);
     $('td-rough').addEventListener('click', () => { rough = !rough; roughDay = P.dayKey(); renderMorning(); });
     $('td-ml').addEventListener('click', (e) => {
       const t = e.target.closest('.td-tm');
@@ -350,13 +371,13 @@
     P.program.onChange(later);
     P.store.ready.then(later);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); else if (tm.i >= 0) lockOff(); });
-    window.addEventListener('pagehide', () => { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); });
+    window.addEventListener('pagehide', () => { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); if (waistTimer) saveWaist(); });
   }
 
   P.tab('today', {
     title: 'Today',
     mount: mount,
     show() { render(); },
-    hide() { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); },
+    hide() { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); if (waistTimer) saveWaist(); },
   });
 })();
