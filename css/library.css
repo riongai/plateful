@@ -1,13 +1,15 @@
-/* The exercise sheet. Shared parts are in base.css. */
+/* The exercise sheet, for Train and Today's morning items. Shared parts are in base.css. */
 .lib-sheet{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .lib-ph{display:flex;gap:8px}
 .lib-ph figure{flex:1 1 0;max-width:50%;margin:0}
 .lib-ph img{display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:var(--panel)}
+.lib-ph .lib-flip{transform:scaleX(-1)} /* shown mirrored */
 .lib-ph figcaption{margin-top:4px;font-size:13px;color:var(--mut)}
 .lib-lines{display:grid;gap:8px;margin:0}
 .lib-lines div{display:grid;grid-template-columns:3em minmax(0,1fr);gap:8px;align-items:baseline}
 .lib-lines dt{font-size:13px;color:var(--mut)}
 .lib-lines dd{margin:0;overflow-wrap:anywhere}
+.lib-text{overflow-wrap:anywhere}
 .lib-how{border-top:1px solid var(--line)}
 .lib-steps{margin:0;padding-left:1.4em;display:grid;gap:8px;font-size:15px}
 .lib-steps li{overflow-wrap:anywhere}

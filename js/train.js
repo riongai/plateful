@@ -388,6 +388,24 @@
   }
   /* after this one, in the selected week's queue (its first if this session isn't in it) */
   function afterCur() { const q = P.program.queue(wk), j = q.indexOf(S[cur].id), id = q[j < 0 ? 0 : (j + 1) % q.length]; const i = S.findIndex((s) => s.id === id); return i < 0 ? (cur + 1) % S.length : i; }
+  /* the warm-up: warmup's items one per line (one on hold is greyed), then each ramp's lift with its sets. Items that
+     aren't text are skipped; without a usable warmup list, the older warm paragraph */
+  function warmHtml(s) {
+    const t = (v) => (typeof v === 'string' ? v.trim() : ''), arr = (v) => (Array.isArray(v) ? v : []);
+    const ul = (h) => (h ? '<ul class="tr-wl">' + h + '</ul>' : '');
+    let h = '';
+    if (Array.isArray(s.warmup)) {
+      h = ul(s.warmup.map((q) => {
+        const o = q && typeof q === 'object' ? q : null, x = t(o ? o.t : q);
+        return !x ? '' : o && o.hold ? '<li class="hold"><span>' + esc(x) + '</span><span class="tr-wo">On hold</span></li>' : '<li>' + esc(x) + '</li>';
+      }).join(''));
+      h += arr(s.ramp).map((r) => {
+        const lift = t(r && r.lift), sets = arr(r && r.sets).map(t).filter(Boolean);
+        return lift && sets.length ? '<h3>' + esc(lift) + '</h3>' + ul(sets.map((q) => '<li>' + esc(q) + '</li>').join('')) : '';
+      }).join('');
+    }
+    return h || (t(s.warm) ? '<p>' + esc(t(s.warm)) + '</p>' : '');
+  }
   function shortBanner() {
     const el = $('shortday'), sh = S[cur].short; el.hidden = !SHORT;
     el.textContent = SHORT ? 'Short day: ' + (sh.length > 1 ? sh.slice(0, -1).join(', ') + ' and ' + sh[sh.length - 1] : sh.join('')) + ' only, heavy lifts at RIR 3.' : '';
@@ -399,7 +417,9 @@
     M.dataset.sid = s.id; M.dataset.wk = wk; M.dataset.dates = W[wk - 1].d; // what is open, for tests and tools/smoke_app.py
     $('sname').textContent = s.name;
     $('smeta').textContent = [s.tag, s.time, inWeek(cur) ? dayOf(cur) : 'Extra'].filter(Boolean).join(' · ');
-    $('swarm').textContent = s.warm; $('tr-warm').hidden = !s.warm;
+    const warm = warmHtml(s), sw = $('swarm');
+    if (sw.__h !== warm) { sw.__h = warm; sw.innerHTML = warm; } // the fold itself is left as it is, open or closed
+    $('tr-warm').hidden = !warm;
     shortBanner();
     $('rows').innerHTML = s.ex.map(exCard).join('');
     document.querySelectorAll('#rows .ex').forEach((tr) => refreshRow(tr.dataset.k, true));
@@ -582,7 +602,7 @@
       '<div class="seg" id="weeks" role="group" aria-label="Week"></div>' +
       '<div class="sess" id="sessions" role="group" aria-label="Session"></div>' +
       '<div class="tr-h"><h2 id="sname"></h2><p class="mut" id="smeta"></p></div>' +
-      '<details class="tr-warm" id="tr-warm"><summary>Warm-up</summary><p id="swarm"></p></details>' +
+      '<details class="tr-warm" id="tr-warm"><summary>Warm-up</summary><div id="swarm"></div></details>' +
       '<p class="shortday" id="shortday" role="status" hidden></p>' +
       '<p class="mut" id="nstat" role="status"></p>' +
       '<div id="rows"></div>' +

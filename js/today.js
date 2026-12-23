@@ -303,7 +303,7 @@
       const t = e.target.closest('.td-tm');
       if (t) { const i = +t.dataset.i; if (tm.i === i) { stopTimer(); const c = $('td-cue-' + i); if (c) c.textContent = ''; } else startTimer(i); return; }
       const q = e.target.closest('.td-info'), b = P.program.block, m = q && b && b.morning[+q.dataset.i];
-      if (m) { P.sheet('<p class="td-how">' + esc(m.how) + '</p>', { title: m.name }); return; }
+      if (m) { P.library.sheet(m.name, { how: m.how, video: m.video }); return; }
       const c = e.target.closest('.td-chk');
       if (c) toggleMorning(+c.dataset.i);
     });

@@ -22,6 +22,11 @@
 .tr-warm summary::after{content:"";width:6px;height:6px;margin-top:-3px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}
 .tr-warm[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
 .tr-warm p{padding-bottom:14px}
+.tr-wl{list-style:none;margin:0;padding:0 0 14px}
+.tr-wl li{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:4px 0;line-height:1.35;overflow-wrap:anywhere}
+.tr-wl .hold{color:var(--mut)}
+.tr-wo{flex:none;font:600 13px/1.2 Barlow,sans-serif}
+.tr-warm h3{font-size:16px;padding-bottom:2px}
 
 /* ---------- an exercise ---------- */
 #rows{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}

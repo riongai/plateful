@@ -155,19 +155,27 @@
     if (steps) put(steps); else loadSteps().then(put);
   }
 
+  // The only links a sheet may carry: a YouTube video page, opened outside the app. Nothing is loaded from it here.
+  var VIDEO = /^https:\/\/www\.youtube\.com\/watch\?v=[A-Za-z0-9_-]{11}$/;
+
+  // plan: Train passes {cue, why, rest}; Today's morning items {how, video}. With how, the generic steps are left
+  // out: they can contradict the plan's own dose.
   function sheet(name, plan) {
     plan = plan || {};
     if (typeof P.sheet !== 'function') { console.warn('P.library.sheet: P.sheet is missing'); return; }
     var e = find(name);
     var planName = name == null ? '' : String(name);
+    var how = plan.how == null ? '' : String(plan.how).trim();
+    var video = typeof plan.video === 'string' && VIDEO.test(plan.video) ? plan.video : '';
     var html = '';
     if (e) {
       var imgs = (e.imgs || []).slice(0, 2);
       if (imgs.length) {
-        var caps = ['Start', 'Finish'];
+        var own = Array.isArray(e.caps) ? e.caps : [];
+        var caps = ['Start', 'Finish'].map(function (c, i) { return own[i] ? String(own[i]) : c; });
         html += '<div class="lib-ph">' + imgs.map(function (u, i) {
-          return '<figure><img src="' + esc(u) + '" crossorigin="anonymous" loading="lazy" decoding="async" alt="' +
-            esc(e.name + ', ' + caps[i].toLowerCase()) + '"><figcaption>' + caps[i] + '</figcaption></figure>';
+          return '<figure><img' + (e.flip === true ? ' class="lib-flip"' : '') + ' src="' + esc(u) + '" crossorigin="anonymous" loading="lazy" decoding="async" alt="' +
+            esc(e.name + ', ' + caps[i].toLowerCase()) + '"><figcaption>' + esc(caps[i]) + '</figcaption></figure>';
         }).join('') + '</div>';
       }
     }
@@ -179,12 +187,15 @@
         return '<div><dt>' + l[0] + '</dt><dd>' + esc(l[1]) + '</dd></div>';
       }).join('') + '</dl>';
     }
-    if (e && e.id) html += '<div class="lib-how-slot"></div>';
+    if (how) html += '<p class="lib-text">' + esc(how) + '</p>';
+    if (video) html += '<a class="nb" href="' + esc(video) + '" target="_blank" rel="noopener noreferrer">Video</a>';
+    var generic = !!(e && e.id && !how);
+    if (generic) html += '<div class="lib-how-slot"></div>';
     var box = document.createElement('div');
     box.className = 'lib-sheet';
     box.innerHTML = html;
     onImgError(box);
-    if (e && e.id) fillSteps(box, e.id);
+    if (generic) fillSteps(box, e.id);
     if (!box.firstChild) box.innerHTML = '<p class="mut">Nothing on this one.</p>';
     return P.sheet(box, { title: planName || (e ? e.name : 'Exercise') });
   }
