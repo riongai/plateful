@@ -315,8 +315,14 @@ scoring), bodyweight sets score `r/1000`, as the page's `bestFor`.
   card's measuring hint. Progress → Body and food draws it under bodyweight (dots with a line, tap for the day),
   "No waist measurements yet." when empty, and "Trust a change of more than about 1 cm that holds for 2–3 weeks."
 
+- **Kitchen chips:** the library's `P.CUISINES`. A custom food may carry `cui` (kitchen) and `grp` (group); a `cui`
+  the library doesn't have gets its own chip in front of the library's, in order of first appearance, then a
+  separator. A `cui` the library has puts the food in that kitchen, first. Custom foods without `cui` have no chip:
+  search finds them, labelled "My foods". Both are trimmed when read; blank or non-string values count as missing.
+  When `foods/` changes, chips and results follow in place: the chosen kitchen, group, search, picked food and scroll stay,
+  nothing unchanged is rebuilt, and a chosen kitchen or group that no longer exists is cleared.
 - **Group chips:** a cuisine with grouped rows (Chains: brands; Malaysian: Rice, Noodles, Lauk (sides)…) gets a second
-  chip row, "All" then the groups in order of first appearance, scrolling sideways in its own box. Choosing a
+  chip row, "All" then the groups in order of first appearance (custom foods' groups first), scrolling sideways in its own box. Choosing a
   cuisine resets it to All. Browsing a group shows all its rows; "All" shows the first 150 with "Showing 150 of N".
 - **Search:** every query word must appear in name + cuisine + group, both sides lower-cased with accents,
   apostrophes and punctuation dropped ("mcdonalds" finds group "McDonald's"). Rank: name starts with the query,
@@ -342,7 +348,9 @@ log/<block>/w<wk>-<sid>.json  {docs: {...}, done?}
 log/old/<YYYY-MM-DD>.json     {by, entries: [{name, lib, sets: [{w, r}], unit, notes}]}  read-only
 days/YYYY-MM/YYYY-MM-DD.json  {food: [{id, name, qty, kcal, p, c, f, s, at}], drinking?, bw?, waist? (cm),
                                sleep?: {h, wakes}, morning?: [names done], note?}
-foods/custom.json             {items: [...]}     foods/recent.json {items: [...]}
+foods/custom.json             {items: [{id, name, unit: 'ea'|'g'|'ml', basis, kcal, p, c, f, s, g?, cui?, grp?}]}
+                               cui, grp: optional kitchen and group for the browse chips. ids unique, never starting with "L" (the library's)
+foods/recent.json             {items: [...]}
 library/custom.json           {items: [...]}     the user's own exercises
 cards/*.md, reviews/*.md      read-only
 health/YYYY-MM/YYYY-MM-DD-HHmmss.txt   the watch shortcut's runs (format under P.health), read-only

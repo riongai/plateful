@@ -364,7 +364,11 @@
   /* replace a section only when it changed: the store emits on every sync, and rebuilding under a thumb loses the tap */
   const setH = (el, html) => { if (el.__h !== html) { el.__h = html; el.innerHTML = html; } };
 
-  function allFoods() { return itemsOf('foods/custom.json').concat(LIB); }
+  /* the user's own foods, with cui and grp as trimmed text ('' when missing, blank or not a string). Copies: the
+     file itself is never changed by this. */
+  const labelText = (v) => (typeof v === 'string' ? v.trim() : '');
+  function customFoods() { return itemsOf('foods/custom.json').map((f) => Object.assign({}, f, { cui: labelText(f.cui), grp: labelText(f.grp) })); }
+  function allFoods() { return customFoods().concat(LIB); }
 
   function addEntry(e) {
     const k = day;
@@ -608,27 +612,39 @@
   }
 
   /* ---- search & add ---- */
-  function renderCuisines() {
-    const box = $('fd-cuis');
-    box.innerHTML = CUISINES.map((c) => '<button type="button" class="fd-chip" data-c="' + esc(c) + '" aria-pressed="' + (c === cuisine) + '">' + esc(c) + '</button>' + (GROUP_BREAK.includes(c) ? '<span class="fd-sep"></span>' : '')).join('');
-    const on = box.querySelector('.fd-chip[aria-pressed="true"]');
-    if (on) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
-    renderGroups();
-  }
-  /* the chosen cuisine's groups (Chains: brands), in order of first appearance */
-  function groupsOf(c) {
+  /* kitchens only the user's own foods have, in order of first appearance */
+  function ownCuisines() {
     const out = [];
-    if (c) LIB.forEach((f) => { if (f.cui === c && f.grp && !out.includes(f.grp)) out.push(f.grp); });
+    customFoods().forEach((f) => { if (f.cui && !CUISINES.includes(f.cui) && !out.includes(f.cui)) out.push(f.cui); });
     return out;
   }
-  function renderGroups() {
+  /* sync: called because the food files changed, not by a tap, so the rows and the page stay where they're scrolled */
+  function renderCuisines(sync) {
+    const box = $('fd-cuis');
+    const own = ownCuisines();
+    if (cuisine && !own.includes(cuisine) && !CUISINES.includes(cuisine)) { cuisine = null; group = null; } // its last food is gone
+    const chip = (c) => '<button type="button" class="fd-chip" data-c="' + esc(c) + '" aria-pressed="' + (c === cuisine) + '">' + esc(c) + '</button>';
+    const sep = '<span class="fd-sep"></span>';
+    setH(box, (own.length ? own.map(chip).join('') + sep : '') + CUISINES.map((c) => chip(c) + (GROUP_BREAK.includes(c) ? sep : '')).join(''));
+    const on = box.querySelector('.fd-chip[aria-pressed="true"]');
+    if (on && !sync) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+    renderGroups(sync);
+  }
+  /* the chosen cuisine's groups (Chains: brands), the user's own foods first, in order of first appearance */
+  function groupsOf(c) {
+    const out = [];
+    if (c) allFoods().forEach((f) => { if (f.cui === c && f.grp && !out.includes(f.grp)) out.push(f.grp); });
+    return out;
+  }
+  function renderGroups(sync) {
     const box = $('fd-grps');
     const gs = groupsOf(cuisine);
     if (group != null && !gs.includes(group)) group = null;
     box.hidden = !gs.length;
     box.setAttribute('aria-label', gs.length ? 'Groups in ' + cuisine : 'Groups');
-    box.innerHTML = gs.length ? '<button type="button" class="fd-chip" data-g="" aria-pressed="' + (group == null) + '">All</button>' +
-      gs.map((g) => '<button type="button" class="fd-chip" data-g="' + esc(g) + '" aria-pressed="' + (g === group) + '">' + esc(g) + '</button>').join('') : '';
+    setH(box, gs.length ? '<button type="button" class="fd-chip" data-g="" aria-pressed="' + (group == null) + '">All</button>' +
+      gs.map((g) => '<button type="button" class="fd-chip" data-g="' + esc(g) + '" aria-pressed="' + (g === group) + '">' + esc(g) + '</button>').join('') : '');
+    if (sync) return;
     const on = box.querySelector('.fd-chip[aria-pressed="true"]');
     if (on && group != null) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
     else box.scrollLeft = 0;
@@ -670,7 +686,7 @@
       ? '<p class="fd-note">Each chain\'s own published figures where it publishes them. Tap an item to see its source. Recipes and portions change, so the label in the store wins.</p>'
       : '';
     q = String(q || '').trim();
-    if (!normJoin(q) && !cuisine) { el.innerHTML = ''; el.hidden = true; return; }
+    if (!normJoin(q) && !cuisine) { setH(el, ''); el.hidden = true; return; }
     el.hidden = false;
     let hits = allFoods();
     if (cuisine) hits = hits.filter((f) => f.cui === cuisine);
@@ -681,16 +697,16 @@
       more = '<p class="fd-more" role="status">Showing ' + BROWSE_MAX + ' of ' + hits.length + '. Pick a chip or search.</p>';
       hits = hits.slice(0, BROWSE_MAX);
     }
-    if (!hits.length) { el.innerHTML = '<p class="fd-none">No match: use "Enter manually".</p>'; return; }
+    if (!hits.length) { setH(el, '<p class="fd-none">No match: use "Enter manually".</p>'); return; }
     const label = (f) => {
       if (!cuisine) return f.cui ? f.cui + (f.grp ? ' · ' + f.grp : '') : 'My foods';
       return group == null ? f.grp || '' : '';
     };
-    el.innerHTML = more + hits.map((f) => {
+    setH(el, more + hits.map((f) => {
       const lab = label(f);
       return '<button type="button" data-id="' + esc(f.id) + '"><span class="fd-grow"><span class="fd-rn">' + esc(f.name) + '</span>' +
         (lab ? '<span class="fd-cui">' + esc(lab) + '</span>' : '') + '</span><span class="fd-k">' + r0(num(f.kcal)) + ' kcal<br>' + esc(basisLabel(f)) + '</span></button>';
-    }).join('');
+    }).join(''));
   }
   const isLib = (f) => String(f.id).startsWith('L');
   const noSugar = (f) => isLib(f) && f.s == null; // a library row whose source publishes no sugar
@@ -1062,12 +1078,12 @@
       const b = e.target.closest('.fd-chip'); if (!b) return;
       cuisine = cuisine === b.dataset.c ? null : b.dataset.c;
       group = null; // a new cuisine starts on "All"
-      renderCuisines(); renderResults($('fd-search').value);
+      renderCuisines(); renderResults($('fd-search').value); $('fd-results').scrollTop = 0; // a new list starts at its top
     });
     $('fd-grps').addEventListener('click', (e) => {
       const b = e.target.closest('.fd-chip'); if (!b || !cuisine) return;
       group = b.dataset.g ? b.dataset.g : null;
-      renderGroups(); renderResults($('fd-search').value);
+      renderGroups(); renderResults($('fd-search').value); $('fd-results').scrollTop = 0;
     });
     $('fd-results').addEventListener('click', (e) => { const b = e.target.closest('button[data-id]'); if (b) pick(b.dataset.id); });
     $('fd-recent').addEventListener('click', (e) => {
@@ -1092,10 +1108,10 @@
     $('fd-mlphonew').hidden = !mlLocal();
 
     P.store.ready.then(() => { if (!profileFile()) $('fd-setup').open = true; });
-    const typing = () => { const a = document.activeElement; return !!(a && root.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)); };
     P.store.on('days/', () => render());
     P.store.on('profile.json', () => { render(); syncProfileInputs(); });
-    P.store.on('foods/', () => { renderRecent(); if (!picked && !typing()) renderResults($('fd-search').value); });
+    // setH leaves whatever didn't change in place; when the user's own foods do change, the results follow them
+    P.store.on('foods/', () => { renderRecent(); renderCuisines(true); renderResults($('fd-search').value); });
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && P.currentTab() === 'food') render(); });
 
     renderCuisines();
