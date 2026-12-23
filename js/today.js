@@ -134,9 +134,10 @@
   function renderMorning() {
     const b = P.program.block;
     const box = $('td-morn');
-    /* an item on hold isn't listed or counted; each keeps its index in block.morning (timers, ticks) */
-    const M = (b && Array.isArray(b.morning) ? b.morning : []).map((m, i) => ({ m: m, i: i })).filter((x) => x.m && !x.m.hold);
-    if (tm.i >= 0 && !M.some((x) => x.i === tm.i)) stopTimer(); // put on hold while its timer ran
+    /* an item on hold is listed greyed, without a tick or timer, and isn't counted; i is its index in block.morning */
+    const M = (b && Array.isArray(b.morning) ? b.morning : []).map((m, i) => ({ m: m, i: i })).filter((x) => x.m);
+    const live = M.filter((x) => !x.m.hold);
+    if (tm.i >= 0 && !live.some((x) => x.i === tm.i)) stopTimer(); // put on hold while its timer ran
     box.hidden = !M.length;
     if (!M.length) return;
     const k = P.dayKey();
@@ -144,15 +145,16 @@
     const d = dayFile(k);
     const done = new Set(d && Array.isArray(d.morning) ? d.morning.map(String) : []);
     $('td-rough').setAttribute('aria-pressed', String(rough));
-    $('td-mcount').textContent = M.filter((x) => done.has(String(x.m.name))).length + ' of ' + M.length;
+    $('td-mcount').textContent = live.length ? live.filter((x) => done.has(String(x.m.name))).length + ' of ' + live.length : '';
     setH($('td-ml'), M.map(({ m, i }) => {
       const on = done.has(String(m.name));
       const h = holdOf(m), ds = doseText(m);
+      const text = '<span class="td-mn"><strong>' + esc(m.name) + '</strong><small>' + esc(ds.a) + (ds.b ? ', ' + esc(ds.b) : '') + '</small></span>';
+      const info = m.how ? '<button type="button" class="td-info" data-i="' + i + '" aria-label="How to do ' + esc(m.name) + '">i</button>' : '';
+      if (m.hold) return '<li class="td-mi hold" data-i="' + i + '"><div class="td-held">' + text + '</div><span class="td-hold">On hold</span>' + info + '</li>';
       return '<li class="td-mi' + (on ? ' on' : '') + '" data-i="' + i + '">' +
         '<button type="button" class="td-chk" data-i="' + i + '" aria-pressed="' + on + '"><span class="td-box" aria-hidden="true"></span>' +
-        '<span class="td-mn"><strong>' + esc(m.name) + '</strong>' +
-        '<small>' + esc(ds.a) + (ds.b ? ', ' + esc(ds.b) : '') + '</small></span></button>' +
-        (m.how ? '<button type="button" class="td-info" data-i="' + i + '" aria-label="How to do ' + esc(m.name) + '">i</button>' : '') +
+        text + '</button>' + info +
         (h ? '<button type="button" class="td-tm" data-i="' + i + '" aria-label="' + esc(h.secs + ' second timer' + (h.sides > 1 ? ', each side' : '') + ' for ' + m.name) + '">' + timerLabel(i, h) + '</button>' : '') +
         '<p class="td-cue" id="td-cue-' + i + '" role="status"></p>' +
         '</li>';
@@ -160,7 +162,7 @@
     if (tm.i >= 0) tick();
   }
   function toggleMorning(i) {
-    const b = P.program.block; const m = b && b.morning && b.morning[i]; if (!m) return;
+    const b = P.program.block; const m = b && b.morning && b.morning[i]; if (!m || m.hold) return;
     const k = P.dayKey(), name = String(m.name);
     putDay(k, (d) => {
       const list = Array.isArray(d.morning) ? d.morning.map(String) : [];
@@ -179,7 +181,7 @@
   function lockOff() { try { if (tm.lock) tm.lock.release(); } catch (e) {} tm.lock = null; }
   const buzz = (p) => { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) {} };
   function startTimer(i) {
-    const b = P.program.block; const m = b && b.morning && b.morning[i]; const h = m && holdOf(m); if (!h) return;
+    const b = P.program.block; const m = b && b.morning && b.morning[i]; const h = m && !m.hold && holdOf(m); if (!h) return;
     stopTimer();
     Object.assign(tm, { i: i, round: 1, rounds: h.sides, phase: 'hold', secs: h.secs, end: Date.now() + h.secs * 1000 });
     tm.iv = setInterval(tick, 250);

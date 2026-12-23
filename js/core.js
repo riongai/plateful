@@ -122,9 +122,39 @@
     const over = Math.round(window.innerHeight - vv.height), h = over > 120 && (kb || typing()) ? over : 0;
     if (h !== kb) { kb = h; if (h) v.style.setProperty('--kb', h + 'px'); else v.style.removeProperty('--kb'); }
   }
+  /* ---- fit: icons installed with the old status bar meta (black-translucent) ----
+     There iOS 27 gives a page that stops short of the screen's bottom by the top inset, yet still reports the home
+     bar's inset (already cleared by that strip), and blurs about 30 px below the status bar. Only the page's height
+     and the insets show it. An icon added since the meta went has no top inset, so it never counts as short.
+     Pure, so it can be tested without an iPhone: P.fit(sizes) → {short, bottom: the inset to use, head: px the
+     header's content moves down}. */
+  const FIT_SLACK = 8, HEAD_DROP = 22;
+  P.fit = (o) => {
+    const gap = o.screenH - o.innerH;
+    const short = !!o.standalone && !!o.portrait && o.top > 0 && gap > 0 && Math.abs(gap - o.top) <= FIT_SLACK;
+    return { short: short, bottom: short ? Math.max(0, o.bottom - gap) : o.bottom, head: short ? HEAD_DROP : 0 };
+  };
+  const media = (q) => !!window.matchMedia && window.matchMedia(q).matches;
+  let fitNow = 'none'; // what is applied; nothing is written unless it changes
+  function fitShell() {
+    const vv = window.visualViewport, st = document.documentElement.style;
+    if (typing() || (vv && vv.scale > 1.01)) return; // keyboard or zoom: keep what is applied
+    const css = getComputedStyle(document.documentElement), px = (n) => parseFloat(css.getPropertyValue(n)) || 0;
+    const o = { standalone: navigator.standalone === true || media('(display-mode: standalone)'), portrait: media('(orientation: portrait)'),
+      screenH: window.screen.height, innerH: window.innerHeight, top: px('--env-t'), bottom: px('--env-b') };
+    if (o.portrait && o.screenH - o.innerH > o.top + 120) return; // the keyboard is still closing
+    const f = P.fit(o), next = f.short ? f.bottom + '/' + f.head : 'none';
+    if (next === fitNow) return;
+    fitNow = next;
+    if (f.short) { st.setProperty('--safe-b', f.bottom + 'px'); st.setProperty('--head-drop', f.head + 'px'); }
+    else { st.removeProperty('--safe-b'); st.removeProperty('--head-drop'); }
+  }
+  fitShell(); // before the first tab is drawn
+
   function settle() {
     level(); keyboard();
     if (typing()) return;
+    fitShell();
     const vv = window.visualViewport, d = document.documentElement;
     if (vv && vv.scale > 1.01) return; // zoomed in on purpose
     if (window.scrollY || d.scrollTop || d.scrollLeft || (vv && vv.offsetTop > 0.5)) { d.scrollTop = 0; d.scrollLeft = 0; window.scrollTo(0, 0); }
@@ -256,6 +286,7 @@
     document.addEventListener('focusin', settleSoon);
     document.addEventListener('focusout', settleSoon);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') settleSoon(); });
+    ['resize', 'orientationchange', 'pageshow'].forEach((ev) => window.addEventListener(ev, () => { fitShell(); settleSoon(); }));
     if (window.visualViewport) ['resize', 'scroll'].forEach((ev) => window.visualViewport.addEventListener(ev, settle));
     show();
     const swOn = !T || P.query().get('sw') === '1';

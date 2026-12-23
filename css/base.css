@@ -1,8 +1,10 @@
 /* Plateful base styles: tokens, the shell (header, scroller, bars), sheet, toast, and the few parts every tab shares
    (.page .card .seg .f .nb .qb .done .fold .tb .mut). Module styles live in css/<module>.css. */
 
-/* ---------- tokens and type ---------- */
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#141414,#eeeeea);--mut:light-dark(#5b5b57,#a6a6a0);--line:light-dark(#e1e1dc,#2d2d2b);--panel:light-dark(#f3f3ef,#1b1b1a);--red:light-dark(#cf2a1d,#ff5a48);--band:light-dark(#161616,#050505);--field:color-mix(in srgb,var(--ink) 24%,transparent);--tabh:52px;--resth:56px;--safe-b:env(safe-area-inset-bottom,0px);--safe-l:env(safe-area-inset-left,0px);--safe-r:env(safe-area-inset-right,0px)}
+/* ---------- tokens and type ----------
+   --env-t and --env-b are the phone's own insets, never overridden. core.js (fitShell) sets --safe-b and --head-drop on
+   an icon installed with the old status bar meta; everything at the bottom uses --safe-b. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121212);--ink:light-dark(#141414,#eeeeea);--mut:light-dark(#5b5b57,#a6a6a0);--line:light-dark(#e1e1dc,#2d2d2b);--panel:light-dark(#f3f3ef,#1b1b1a);--red:light-dark(#cf2a1d,#ff5a48);--band:light-dark(#161616,#121212);--field:color-mix(in srgb,var(--ink) 24%,transparent);--tabh:52px;--resth:56px;--env-t:env(safe-area-inset-top,0px);--env-b:env(safe-area-inset-bottom,0px);--safe-b:var(--env-b);--safe-l:env(safe-area-inset-left,0px);--safe-r:env(safe-area-inset-right,0px)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -25,7 +27,7 @@ body{position:fixed;inset:0;margin:0;display:flex;flex-direction:column;overflow
 #views::after{content:"";display:block;height:var(--kb,0px)} /* the keyboard's height while it is open (core.js) */
 .page{max-width:680px;margin:0 auto;padding:12px max(16px,var(--safe-r)) 24px max(16px,var(--safe-l));display:grid;grid-template-columns:minmax(0,1fr);gap:12px;align-content:start}
 
-.apphead{display:flex;align-items:center;gap:8px;background:var(--band);color:#f1f1ec;min-height:44px;padding:env(safe-area-inset-top,0px) max(6px,var(--safe-r)) 0 max(16px,var(--safe-l));box-sizing:content-box}
+.apphead{display:flex;align-items:center;gap:8px;background:var(--band);color:#f1f1ec;min-height:44px;padding:calc(var(--env-t) + var(--head-drop,0px)) max(6px,var(--safe-r)) 0 max(16px,var(--safe-l));box-sizing:content-box}
 .brand{font:700 18px/1 "Barlow Condensed",Barlow,sans-serif;letter-spacing:.01em;margin-right:auto;white-space:nowrap}
 .chip{display:flex;align-items:center;gap:6px;font:500 13px/1.2 Barlow,sans-serif;color:#c9c9c3;background:none;border:0;border-radius:8px;padding:0 6px;min-height:44px;cursor:pointer;overflow:hidden;white-space:nowrap}
 .chip::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:#8f8f8a}

@@ -89,6 +89,15 @@ Script order: `core.js`, `data/*.js`, `store.js`, `github.js`, (`memory.js` in t
 - While a field has focus and the visual viewport is more than 120 px shorter than the page (the keyboard),
   `#views::after` is that tall (`--kb`), so the last card can be scrolled clear of the keyboard. It goes when the keyboard
   does.
+- **Status bar and fit (iOS 27):** never put `apple-mobile-web-app-status-bar-style` back. `black-translucent` leaves a
+  strip under the page as tall as the top inset (while the bottom inset is still reported) and a dark blur over the
+  header. iOS reads that meta only when the icon is added, so icons added before v14 keep it: `P.fit({standalone,
+  portrait, screenH, innerH, top, bottom})` (pure) → `{short, bottom, head}` spots them (top inset > 0 and
+  `screenH - innerH` within 8 px of it) and `fitShell` then sets `--safe-b` (the bottom inset less the strip) and
+  `--head-drop` (22 px) on `<html>`; otherwise it sets nothing. It keeps what is applied while a text field has focus,
+  the keyboard is closing or the page is zoomed. `--env-t` / `--env-b` are the phone's own insets: read those, never
+  override them; anything at the bottom of the screen uses `--safe-b`. Never size the shell with `100vh`, `100lvh` or
+  `screen.height`: the tab bar would be cut off.
 - `P.go(route, {replace: true})` rewrites the address without re-showing the tab. `P.route()` → `{tab, path,
   query}`. `P.statusText(status)` is the chip's wording.
 
@@ -180,7 +189,8 @@ and keeps the file (`{docs: {}}` at worst); files are never deleted.
   as done, any case: a number with kg or lb, or "Bodyweight". Train shows it as written, always with its own unit, instead
   of working one out; a row set to the other unit gets no placeholder. `../tools/check_program.py` refuses a name that
   isn't a lift or swap of that week's sessions and a unit that isn't that exercise's default.
-- `morning[].hold` (optional, true): the item is parked. Today doesn't list or count it; it keeps its place in the list.
+- `morning[].hold` (optional, true): the item is parked. Today lists it in its place, greyed, "On hold" where the timer
+  goes, with its info button but no tick or timer, and doesn't count it. A tick already in the day file stays there.
 - `P.program.week(date?)`: 1..weeks from the block's week `start` dates.
 - `P.program.next()`: the next session in this week's queue, from the log (not the device): the session with
   the newest activity in any session (doc `at`, or the file's `done`, so Done on a session with nothing logged
@@ -421,7 +431,9 @@ flat `--panel` cards with 12 px corners and no borders, 8/12/16 px spacing, head
 the main button, what's next, the short day, over target, and anything wrong with saving. **No explanatory text on
 screen:** labels and figures only; the user asks the Coach for the why. 44 px touch targets (a `.seg` looks slimmer than
 it is), fields at 16 px or more (iOS zooms in below that), visible focus, no sideways scroll at 320 px. Four text tabs
-(Today, Train, Food, Progress), the current one in `--ink` with a red bar; safe areas respected.
+(Today, Train, Food, Progress), the current one in `--ink` with a red bar; safe areas respected. In the dark theme the
+header (`--band`) and the dark `theme-color` are the page's `--bg`, so no seam shows under the status bar; in the light
+theme both are #161616.
 
 ## Proposals (a data format; the app doesn't show them)
 

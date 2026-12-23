@@ -30,6 +30,10 @@
 .td-tm.sw{background:var(--red);border-color:var(--red);color:#fff}
 .td-cue{grid-column:1/-1;margin:-6px 0 8px 34px;font-size:13px;font-weight:600;color:var(--red)}
 .td-cue:empty{display:none}
+.td-mi.hold{color:var(--mut)}
+.td-mi.hold>*{grid-row:1} /* the label is read before the info button but sits after it */
+.td-held{grid-column:1;display:flex;align-items:center;min-height:52px;padding:6px 0 6px 34px}
+.td-hold{grid-column:3;text-align:center;font:600 13px/1.2 Barlow,sans-serif}
 .td-how{font-size:16px;padding-bottom:8px}
 /* food and bodyweight */
 #td-food{display:grid;gap:12px}
