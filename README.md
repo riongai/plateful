@@ -5,14 +5,14 @@ framework, works offline. Add it to the home screen from Safari (Share → Add t
 
 - **Today:** the next session in the queue, last night's sleep (a short night switches the session to its short
   day), the morning mobility routine with hold timers, food left today, bodyweight.
-- **Train:** the session sheet: warm-up, every exercise with sets × reps, effort, rest, swaps, a kg/lb label per
-  exercise, last time's numbers and next week's advice (double progression), a rest timer.
+- **Train:** one card per exercise: today's recommended weight (double progression), last week's sets, the sets to
+  log, swaps, a kg/lb label. The rest timer carries on through the whole session and says what comes next.
 - **Food:** a food log with 645 foods, targets from Mifflin-St Jeor with per-kg protein and fat, dry and drinking
   days.
-- **Progress:** estimated-max trends per lift, weekly hard sets per muscle group against the plan, sessions per
-  week, bodyweight and food averages.
-- **Plan:** the block's reasoning, research notes, the coach's weekly reviews, next-block proposals to approve or
-  comment on, the exercise library, and shareable summaries.
+- **Progress:** flags, sessions per week, estimated-max trends per lift, weekly hard sets per muscle group against the
+  plan, bodyweight, food averages and recovery.
+
+The program itself is written and reviewed outside the app.
 
 ## Data
 

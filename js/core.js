@@ -1,4 +1,4 @@
-/* Plateful core: the P namespace, helpers, prefs, theme, tab router, sheet, toast, boot.
+/* Plateful core: the P namespace, helpers, prefs, theme, the shell's scrolling, tab router, sheet, toast, boot.
    Classic script, loaded first. See CLAUDE.md for the contract. */
 (function () {
   'use strict';
@@ -66,7 +66,6 @@
     if (typeof content === 'string') body.innerHTML = content; else if (content) body.appendChild(content);
     back.appendChild(box);
     document.body.appendChild(back);
-    document.body.classList.add('sheet-open');
     const before = document.activeElement;
     let closed = false;
     function close() {
@@ -74,22 +73,71 @@
       closed = true;
       document.removeEventListener('keydown', onKey);
       back.remove();
-      if (!document.querySelector('.sheet-back')) document.body.classList.remove('sheet-open');
       if (opts.onClose) try { opts.onClose(); } catch (e) { console.error(e); }
-      if (before && before.focus && document.contains(before)) before.focus();
+      if (before && before.focus && document.contains(before)) before.focus({ preventScroll: true });
     }
     function onKey(e) { if (e.key === 'Escape') close(); }
     document.addEventListener('keydown', onKey);
     back.addEventListener('click', (e) => { if (e.target === back) close(); });
     box.querySelector('.sheet-x').addEventListener('click', close);
-    requestAnimationFrame(() => { back.classList.add('on'); const f = box.querySelector('.sheet-x'); if (f) f.focus(); });
+    requestAnimationFrame(() => { back.classList.add('on'); const f = box.querySelector('.sheet-x'); if (f) f.focus({ preventScroll: true }); });
     return close;
   };
 
+  /* ---- the shell's scrolling ----
+     The document never scrolls: #views is the only scroller, between the header and the bars, so nothing is drawn
+     position:fixed over a moving page (iOS left the tab bar hanging mid-screen that way). The keyboard can still
+     pan the page on iOS; once no text field has focus, put it back. body is overflow:hidden, but a browser (or
+     scrollIntoView) can still scroll it if anything overflows it, and that lifts the bars: it is put back at once.
+     So: never scrollIntoView, use P.reveal. */
+  const scroller = () => document.getElementById('views');
+  P.scrollTop = (smooth) => {
+    const el = scroller(); if (!el) return;
+    const calm = !smooth || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (calm) el.scrollTop = 0; else el.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+  /* bring el into view by moving #views alone: 'start' puts it at the top, 'nearest' moves only if it isn't all in
+     view (an el taller than the view goes to the top) */
+  P.reveal = (el, how, smooth) => {
+    const v = scroller(); if (!v || !el || !v.contains(el)) return;
+    const a = el.getBoundingClientRect(), b = v.getBoundingClientRect(), gap = 12;
+    const up = a.top - b.top - gap, down = a.bottom - (b.top + v.clientHeight) + gap;
+    if (how === 'nearest' && up >= 0 && down <= 0) return;
+    const by = how === 'nearest' && up > 0 ? Math.min(up, down) : up;
+    const calm = !smooth || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    if (calm) v.scrollTop += by; else v.scrollTo({ top: v.scrollTop + by, behavior: 'smooth' });
+  };
+  const NOT_TEXT = /^(button|checkbox|radio|range|color|file|image|reset|submit)$/;
+  function typing() {
+    const a = document.activeElement;
+    return !!a && (a.tagName === 'TEXTAREA' || a.isContentEditable || (a.tagName === 'INPUT' && !NOT_TEXT.test(a.type)));
+  }
+  /* body itself never scrolls, typing or not (the keyboard's pan is the visual viewport's, not body's) */
+  function level() { const b = document.body; if (b.scrollTop) b.scrollTop = 0; if (b.scrollLeft) b.scrollLeft = 0; }
+  /* the keyboard covers the end of #views (iOS doesn't shrink the page): room below the last card, so it can be
+     scrolled clear. It is empty space after the content, so adding it moves nothing. It goes when the keyboard does. */
+  let kb = 0;
+  function keyboard() {
+    const vv = window.visualViewport, v = scroller(); if (!vv || !v || vv.scale > 1.01) return;
+    const over = Math.round(window.innerHeight - vv.height), h = over > 120 && (kb || typing()) ? over : 0;
+    if (h !== kb) { kb = h; if (h) v.style.setProperty('--kb', h + 'px'); else v.style.removeProperty('--kb'); }
+  }
+  function settle() {
+    level(); keyboard();
+    if (typing()) return;
+    const vv = window.visualViewport, d = document.documentElement;
+    if (vv && vv.scale > 1.01) return; // zoomed in on purpose
+    if (window.scrollY || d.scrollTop || d.scrollLeft || (vv && vv.offsetTop > 0.5)) { d.scrollTop = 0; d.scrollLeft = 0; window.scrollTo(0, 0); }
+  }
+  /* now, and again when the keyboard has finished closing */
+  function settleSoon() { setTimeout(settle, 0); setTimeout(settle, 350); }
+
   /* ---- tabs and routes: #/<tab>/<path…>?<query> ---- */
   const TABS = {};
-  const ORDER = ['today', 'train', 'food', 'progress', 'plan'];
+  const ORDER = ['today', 'train', 'food', 'progress'];
+  const scrolls = {}; // where each tab was left
   let current = null;
+  let viaBar = false; // this navigation is a tap on the tab bar
   P.tab = (name, def) => { TABS[name] = Object.assign({ name: name, mounted: false }, def); };
   P.route = () => {
     const h = location.hash.replace(/^#\/?/, '');
@@ -102,47 +150,63 @@
   P.go = (route, opts) => {
     route = route.charAt(0) === '#' ? route : '#' + route;
     if (opts && opts.replace) { history.replaceState(null, '', route); markTab(P.route().tab); return; }
-    if (location.hash === route) show(); else location.hash = route;
+    /* shown here and now: a hashchange event comes later, so two quick taps would both show the second route, the
+       second time from its top. hashchange is left for back, forward and plain links. */
+    if (location.hash !== route) history.pushState(null, '', route);
+    show();
   };
   function markTab(name) {
     P.$$('#tabbar a').forEach((a) => { if (a.dataset.tab === name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   }
+  /* A tap on the bar brings a tab back where it was left (on the open tab: to the top); any other route starts at
+     the top. A tab's show() may return a function that sets the scroll itself. */
   function show() {
+    const bar = viaBar;
+    viaBar = false;
     const r = P.route();
     const name = TABS[r.tab] ? r.tab : 'today';
     if (!TABS[r.tab]) { history.replaceState(null, '', '#/' + name); }
     const t = TABS[name];
-    if (current && current !== name) {
+    const same = current === name;
+    if (current && !same) {
+      const old = document.getElementById('view-' + current), a = document.activeElement;
+      // leave the field first: its change/focusout saves what was typed, and the keyboard closes on a visible field
+      if (a && a !== document.body && old && old.contains(a)) a.blur();
+      scrolls[current] = scroller().scrollTop;
       const prev = TABS[current];
-      if (prev && prev.hide) try { prev.hide(document.getElementById('view-' + current)); } catch (e) { console.error(e); }
+      if (prev && prev.hide) try { prev.hide(old); } catch (e) { console.error(e); }
     }
-    ORDER.concat(Object.keys(TABS)).forEach((n) => { const v = document.getElementById('view-' + n); if (v) v.hidden = n !== name; });
+    ORDER.forEach((n) => { const v = document.getElementById('view-' + n); if (v) v.hidden = n !== name; });
     const el = document.getElementById('view-' + name);
     if (!t.mounted) { t.mounted = true; if (t.mount) try { t.mount(el); } catch (e) { console.error(e); } }
-    const changed = current !== name;
     current = name;
     markTab(name);
-    if (t.show) try { t.show(el, { path: r.path, query: r.query }); } catch (e) { console.error(e); }
-    if (changed) window.scrollTo(0, 0);
+    let own = null;
+    if (t.show) try { own = t.show(el, { path: r.path, query: r.query }); } catch (e) { console.error(e); }
+    if (typeof own === 'function') own();
+    else if (bar && !same) scroller().scrollTop = scrolls[name] || 0;
+    else P.scrollTop(bar);
+    if (!same) settleSoon();
   }
   P.currentTab = () => current;
 
   /* ---- status chip ---- */
+  /* never says "saved" or "synced" while something isn't on the phone */
   P.statusText = (s) => {
     if (!s) return '';
     const n = s.pending ? ' (' + s.pending + ')' : '';
-    if (s.phoneError) return 'Not saved on phone · storage problem';
+    if (s.phoneError) return 'Not saved on phone';
     if (s.saving && s.state !== 'loading') return 'Saving…';
-    if (s.fresh) return 'Checking for your data…';
+    if (s.fresh) return 'Loading data…';
     switch (s.state) {
-      case 'synced': return 'Saved on phone · ' + (s.lastSync ? 'synced ' + P.hhmm(s.lastSync) : 'synced');
-      case 'pending': return 'Saved on phone · syncing' + n;
-      case 'offline': return 'Saved on phone · waiting for signal' + n;
-      case 'auth': return 'Saved on phone · sign-in needed';
+      case 'synced': return s.lastSync ? 'Synced ' + P.hhmm(s.lastSync) : 'Synced';
+      case 'pending': return 'Syncing' + n;
+      case 'offline': return 'Saved · no signal' + n;
+      case 'auth': return 'Sign-in needed' + n;
       case 'local': return 'On this phone only';
-      case 'error': return 'Saved on phone · sync problem' + n;
+      case 'error': return 'Sync problem' + n;
       case 'loading': return 'Opening…';
-      case 'checking': return 'Saved on phone · checking for changes' + n;
+      case 'checking': return 'Checking…' + n;
       default: return '';
     }
   };
@@ -150,12 +214,12 @@
   function noProg() {
     const s = P.store ? P.store.status() : { state: 'local' };
     if (P.program && P.program.problem() === 'refused') return [P.program.REFUSED_TITLE, P.program.REFUSED_TEXT];
-    if (s.fresh || s.state === 'loading') return ['Checking for your data…', 'With weak signal this can take a while. Your status is in the header.'];
-    if (s.state === 'local') return ['No program on this phone yet', 'Connect to the data repo in Settings and it loads from there.'];
-    return ['No program on this phone yet', 'It loads from the data repo once there is signal. Your status is in the header.'];
+    if (s.fresh || s.state === 'loading') return ['Loading data…', 'This can take a while on weak signal.'];
+    if (s.state === 'local') return ['No program on this phone yet', 'Connect in Settings.'];
+    return ['No program on this phone yet', 'It loads once there is signal.'];
   }
   /* cls: class of the text line under the heading */
-  P.noProgram = (cls) => { const t = noProg(); return '<div data-noprog="' + P.esc(cls || 'sub') + '"><h2>' + P.esc(t[0]) + '</h2><p class="' + P.esc(cls || 'sub') + '">' + P.esc(t[1]) + '</p></div>'; };
+  P.noProgram = (cls) => { const t = noProg(); return '<div data-noprog="' + P.esc(cls || 'mut') + '"><h2>' + P.esc(t[0]) + '</h2><p class="' + P.esc(cls || 'mut') + '">' + P.esc(t[1]) + '</p></div>'; };
   function refreshNoProg() {
     document.querySelectorAll('[data-noprog]').forEach((el) => { el.outerHTML = P.noProgram(el.dataset.noprog); });
   }
@@ -164,7 +228,7 @@
     const c = document.getElementById('chip');
     if (!c) return;
     c.textContent = P.statusText(s);
-    c.dataset.state = s.state;
+    c.dataset.state = s.phoneError ? 'phone' : s.saving && s.state !== 'loading' ? 'saving' : s.state;
     c.title = s.error || '';
   }
 
@@ -181,6 +245,18 @@
     if (chip) chip.addEventListener('click', openSettings);
     if (gear) gear.addEventListener('click', openSettings);
     window.addEventListener('hashchange', show);
+    document.getElementById('tabbar').addEventListener('click', (e) => {
+      const a = e.target.closest('a[data-tab]');
+      if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
+      e.preventDefault();
+      viaBar = true;
+      P.go(a.getAttribute('href'));
+    });
+    document.body.addEventListener('scroll', level);
+    document.addEventListener('focusin', settleSoon);
+    document.addEventListener('focusout', settleSoon);
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') settleSoon(); });
+    if (window.visualViewport) ['resize', 'scroll'].forEach((ev) => window.visualViewport.addEventListener(ev, settle));
     show();
     const swOn = !T || P.query().get('sw') === '1';
     if (swOn && 'serviceWorker' in navigator && location.protocol !== 'file:') {

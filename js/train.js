@@ -1,7 +1,7 @@
-/* Train: the plan page's session sheet (page/index.html), ported.
-   The functions and their logic are the page's; only the data source (P.program.block) and the database
-   (P.notes, over P.store) changed. Additions: exercise sheet on name tap, library names for "Something else",
-   rest timer, cross-block "last time", short-day banner. */
+/* Train: the session sheet. The log logic (what a row is, capture, flush, units, swaps) is the plan page's
+   (page/index.html), ported; the data source is P.program.block and the database P.notes, over P.store.
+   The app's own: today's recommended weight (recommend), one card per exercise, the rest timer that carries on to
+   the next set, the exercise sheet on name tap, library names for "Something else", the short day. */
 (function () {
   'use strict';
   const P = window.P;
@@ -17,7 +17,7 @@
      u: the unit the weights were typed in. Weights are kept as typed: the switch labels them, it doesn't convert. */
   let db = null, dbState = 'loading', ro = false, loaded = false, notes = {};
   const meta = {}, pend = {}, busy = {}, again = {}, tries = {}, tm = {};
-  const LB = 2.20462, IDS = 'abcdefgh';
+  const IDS = 'abcdefgh';
   const esc = P.esc;
   const nkey = (w, sid, n) => 'w' + w + '-' + sid + '-' + n;
   const str = (v) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
@@ -60,22 +60,71 @@
   function rng(e) { const m = String(e.reps).match(/\d+/g) || []; return m.length ? { lo: +m[0], hi: +(m[1] || m[0]) } : null; }
   const INC = { 'Pull-up': 'bw', 'Barbell bench press': 2.5, 'Barbell row': 2.5, 'Smith machine incline press': 2.5, 'Smith machine bench press': 2.5, 'Smith machine shoulder press': 2.5, 'Front squat': 2.5, 'Back squat': 5, 'Deadlift': 5, 'Romanian deadlift': 5, 'Sumo deadlift': 5, 'Rack pull': 5, 'Barbell hip thrust': 5, 'Smith machine squat': 5, 'Smith machine Romanian deadlift': 5, '45° back extension': 'plate', 'Kettlebell swing': 'kb', 'Band-assisted pull-up': 'bandA', 'Band pull-apart': 'band', 'Band Pallof press': 'band', 'Decline push-up': 'body' };
   function inc(e) { if (e.isX) return 'gen'; if (e.name in INC) return INC[e.name]; if (/cable|machine|pulldown|pec deck|leg press|leg curl|leg extension|iso row/i.test(e.name)) return 'pin'; if (/dumbbell|curl|lateral raise|kickback|lunge|split squat|rear-delt|goblet|romanian/i.test(e.name)) return 'db'; return 'pin'; }
-  /* sets as logged; u is the row's unit */
-  function advice(e, sets, need, u) {
+  /* one step in the row's unit (a machine's pin moves 10 lb) */
+  const STEP = { bw: [2.5, 5], pin: [2.5, 10], db: [2.5, 5], kb: [4, 10], plate: [5, 10], gen: [2.5, 5] };
+  const stepOf = (i, u) => (typeof i === 'number' ? (u === 'lb' ? (i < 5 ? 5 : 10) : i) : STEP[i] ? STEP[i][u === 'lb' ? 1 : 0] : 0);
+  const UP_TEXT = { bandA: 'Thinner band', band: 'Stronger band', body: 'Feet higher' };
+  /* a set counts as done with reps above 0 (0 × 0 is how a skipped lift is typed); text reps count too */
+  const didRep = (r) => { const n = parseInt(r, 10); return isFinite(n) ? n > 0 : !!str(r).trim(); };
+  /* last time's sets against the rep range: up (every planned set at the top), down (two or more under it), hold */
+  function decide(e, sets, need) {
     if (!e || e.fx) return '';
     const R = rng(e); if (!R) return '';
     const rs = sets.map((s) => parseInt(s.r, 10)).filter((x) => isFinite(x)); if (!rs.length) return '';
-    const lw = rs.filter((r) => r < R.lo).length;
-    if (rs.length >= need && rs.every((r) => r >= R.hi)) {
-      const i = inc(e), ls = sets.filter((s) => s.kg && s.r).slice(-1)[0], v = num(ls && ls.kg), ok = typeof i === 'number' && isFinite(v) && !isBW(sets[0].kg);
-      const step = typeof i === 'number' ? (u === 'lb' ? (i < 5 ? 5 : 10) : i) : 0, nx = ok ? fmt(v + step) : '';
-      const t = ok ? 'go to ' + nx + ' ' + u : typeof i === 'number' ? 'add ' + step + ' ' + u : ({ db: 'go up to the next dumbbell', kb: 'go up to the next kettlebell', bw: 'add 2.5 kg on a belt', plate: 'hold a plate, or a heavier one', bandA: 'use a thinner band', band: 'use a stronger band, or stand further back', body: 'raise your feet higher, or slow the lowering', gen: 'add a little weight next time' })[i] || 'go up one step on the machine';
-      return { c: 'up', t: 'Every set hit ' + R.hi + ': ' + t + '.', kg: nx };
+    if (rs.length >= need && rs.every((r) => r >= R.hi)) return 'up';
+    return rs.filter((r) => r < R.lo).length >= 2 ? 'down' : 'hold';
+  }
+  /* the weight most sets were done at; a tie goes to the later set */
+  function mostUsed(sets) {
+    const c = {};
+    sets.forEach((s, i) => { const v = num(s.kg); c[v] = { v: v, n: (c[v] ? c[v].n : 0) + 1, i: i }; });
+    return Object.keys(c).map((k) => c[k]).reduce((a, b) => (b.n > a.n || (b.n === a.n && b.i > a.i) ? b : a)).v;
+  }
+  /* Today's weight for one exercise. o: {x: the exercise as done, u: the row's unit, last: last time's sets [{kg, r}]
+     or null, need: the sets planned that time, was: the exercise as done that time, if not x (another rep range then
+     says nothing about this one: same weight), set: the week's own load for it (weeks[].loads)}.
+     → {dir, text, n?, u?, d?, ph}: text is what shows; n a number in u; d the change from last time; ph the weight
+     input's placeholder. Units are labels: nothing is converted. */
+  function recommend(o) {
+    const x = o.x, u = o.u === 'lb' ? 'lb' : 'kg';
+    const asNum = (v, dir, d) => Object.assign({ dir: dir, text: fmt(v) + ' ' + u, n: +fmt(v), u: u, ph: fmt(v) }, d ? { d: +fmt(d) } : {});
+    if (o.set != null && str(o.set).trim()) {
+      /* the load keeps its own unit (none given: the exercise's default), and is only offered in a row in that unit */
+      const t = str(o.set).trim(), v = num(t), own = (t.match(/(kg|lb)s?\b/i) || [])[1], lu = own ? own.toLowerCase() : x.u === 'lb' ? 'lb' : 'kg';
+      if (isBW(t)) return { dir: 'set', text: t, ph: 'BW' };
+      return { dir: 'set', text: own || !isFinite(v) ? t : t + ' ' + lu, ph: isFinite(v) && lu === u ? fmt(v) : '' };
     }
-    if (lw >= 2) return { c: 'down', t: lw + ' sets fell below ' + R.lo + ': drop the weight 5–10%.' };
-    if (lw === 1) return { c: 'hold', t: 'One set fell below ' + R.lo + ': stay at this weight.' };
-    if (rs.length < need) return { c: 'hold', t: 'Only ' + rs.length + ' of ' + need + ' sets logged: stay at this weight.' };
-    return { c: 'hold', t: 'In range: same weight, aim for more reps.' };
+    const start = str(x.start), bwStart = isBW(start);
+    const base = () => {
+      if (!start || /^find it$/i.test(start)) return { dir: 'start', text: 'Find a weight', ph: '' };
+      const v = num(start), r = { dir: 'start', text: relU(start, u), ph: bwStart ? 'BW' : isFinite(v) ? fmt(v) : '' };
+      return !bwStart && isFinite(v) ? Object.assign(r, { n: v, u: u }) : r;
+    };
+    const done = (o.last || []).filter((s) => didRep(s.r));
+    if (!done.length) return base();
+    const nums = done.filter((s) => !isBW(s.kg) && isFinite(num(s.kg)) && num(s.kg) > 0), lastS = done[done.length - 1];
+    if (x.fx) return nums.length && !bwStart ? asNum(num(nums[nums.length - 1].kg), 'hold') : base();
+    const R = rng(x), W0 = o.was ? rng(o.was) : R, same = !!R && !!W0 && R.lo === W0.lo && R.hi === W0.hi;
+    const dir = (same && decide(x, o.last, o.need)) || 'hold', i = inc(x), step = stepOf(i, u);
+    if (UP_TEXT[i]) {
+      const b = base();
+      return { dir: dir === 'up' ? 'up' : 'hold', text: dir === 'up' ? UP_TEXT[i] : b.text, ph: nums.length ? fmt(num(nums[nums.length - 1].kg)) : b.ph };
+    }
+    if (!nums.length) { // bodyweight, or a weight typed as words
+      if (!isBW(lastS.kg) && lastS.kg) return { dir: 'hold', text: lastS.kg, ph: lastS.kg };
+      if (!isBW(lastS.kg) && !bwStart) return base();
+      const add = (num(lastS.kg) || 0) + (dir === 'up' && (i === 'bw' || i === 'plate') ? step : 0);
+      return Object.assign({ dir: dir === 'up' ? 'up' : 'hold', text: add > 0 ? 'BW + ' + fmt(add) + ' ' + u : 'Bodyweight', ph: 'BW' });
+    }
+    const usual = mostUsed(nums);
+    if (dir === 'up') return asNum(usual + step, 'up', step);
+    if (dir === 'down' && !bwStart) {
+      const lim = usual * 0.95 + 1e-9; // at least 5% lower, on a weight that can be set
+      let v = usual - step;
+      if (typeof i === 'number') { const g = u === 'lb' ? 5 : 2.5; v = Math.floor(lim / g) * g; } else while (step && v > lim) v -= step;
+      if (v > 0) return asNum(v, 'down', v - usual);
+    }
+    return asNum(usual, 'hold');
   }
   /* App: weeks can have their own queue (five sessions from week 2). In an earlier week whose queue had this
      session, the page's rule: the same slot. In one that didn't (Full C in week 2 looking at week 1), the same
@@ -87,20 +136,45 @@
     Object.keys(notes).forEach((id) => { const d = notes[id]; if (+d.wk === w && exOf(d) && keep(d) && (!best || (+d.at || 0) > (+best.at || 0))) best = d; });
     return best;
   }
-  /* latest earlier week of the same lift done the same way, with reps logged */
+  /* latest earlier week of the same lift done the same way, with reps above 0 (a week typed as 0 × 0 was skipped) */
   function prevFor(m, v, name) {
     /* only a session that some earlier week didn't have (Full C) takes over other sessions' lifts; the rest keep
        the page's rule exactly */
     let fresh = false; for (let w = 1; w < m.wk; w++) if (!inQ(w, m.sid)) fresh = true;
     for (let w = m.wk - 1; w >= 1; w--) {
-      if (!inQ(w, m.sid)) { const d = byNameIn(w, (x) => low(docName(x)) === low(name) && setsOf(x).some((s) => s.r)); if (d) return { w: w, d: d, other: d.sid !== m.sid }; continue; }
-      const d = notes[nkey(w, m.sid, m.n)]; if (d && vOf(d) === v && (v !== 'x' || low(d.name) === low(name)) && setsOf(d).some((s) => s.r)) return { w: w, d: d };
+      if (!inQ(w, m.sid)) { const d = byNameIn(w, (x) => low(docName(x)) === low(name) && setsOf(x).some((s) => didRep(s.r))); if (d) return { w: w, d: d, other: d.sid !== m.sid }; continue; }
+      const d = notes[nkey(w, m.sid, m.n)]; if (d && vOf(d) === v && (v !== 'x' || low(d.name) === low(name)) && setsOf(d).some((s) => didRep(s.r))) return { w: w, d: d };
       /* not in its own slot that week, but logged by name in a session outside that week's queue (Full C's lifts
          logged on the page's Upper C / Lower C rows) */
-      if (!d && fresh) { const o = byNameIn(w, (x) => !inQ(w, x.sid) && low(docName(x)) === low(name) && setsOf(x).some((s) => s.r)); if (o) return { w: w, d: o, other: true }; }
+      if (!d && fresh) { const o = byNameIn(w, (x) => !inQ(w, x.sid) && low(docName(x)) === low(name) && setsOf(x).some((s) => didRep(s.r))); if (o) return { w: w, d: o, other: true }; }
     }
     return null;
   }
+  /* no such week: the newest other session of this block with the same exercise by name, logged before this row (the
+     old log doesn't count here). For display and the recommendation only. */
+  function lastTime(k, m, v, name) {
+    const p = prevFor(m, v, name); if (p || !low(name)) return p;
+    const own = notes[k], lim = own && +own.at ? +own.at : Infinity;
+    let best = null;
+    Object.keys(notes).forEach((id) => { const d = notes[id], w = +d.wk; if (id !== k && w >= 1 && w <= m.wk && (+d.at || 0) < lim && exOf(d) && low(docName(d)) === low(name) && setsOf(d).some((s) => didRep(s.r)) && (!best || (+d.at || 0) > (+best.at || 0))) best = d; });
+    return best ? { w: +best.wk, d: best, other: best.sid !== m.sid } : null;
+  }
+  /* the week's own load for a lift: weeks[i].loads, by the name of the exercise as done */
+  function loadFor(w, name) {
+    const l = W[w - 1] && W[w - 1].loads; if (!l || typeof l !== 'object') return null;
+    const key = Object.keys(l).find((x) => low(x) === low(name)); return key == null ? null : l[key];
+  }
+  function recFor(k, x, u, prev) {
+    const m = meta[k], pe = prev && exOf(prev.d);
+    const rec = (q) => recommend({ x: x, u: q, set: loadFor(m.wk, x.name), last: prev ? setsOf(prev.d) : null, need: pe ? planned(pe, prev.w) : 0, was: pe ? eff(pe, vOf(prev.d), prev.d.name) : null });
+    const lu = prev ? uOf(prev.d) : u; if (lu === u) return rec(u);
+    /* the row was switched to the other unit since: last time's number belongs to last time's unit, so it is shown
+       with that unit and not offered as a placeholder (a lb figure must never turn into kg) */
+    const r = rec(lu);
+    return r.dir === 'set' || r.dir === 'start' ? rec(u) : Object.assign(r, { ph: '' });
+  }
+  /* the open row's recommendation */
+  function rowRec(k) { const c = card(k); if (!c) return null; const x = doneAs(k); return recFor(k, x, c.dataset.u, lastTime(k, meta[k], c.dataset.v, x.name)); }
   /* a swap carries forward: the latest earlier week decides (in a week without this session: the same planned
      exercise, with the same swap list, wherever it sat that week) */
   function inheritedV(m) {
@@ -124,112 +198,116 @@
     return unitFor(x.name, x.u === 'lb' ? 'lb' : 'kg');
   }
   const swapOff = () => dbState === 'loading' || (dbState === 'on' && !loaded && !ro);
-  function startKg(e) { if (isBW(e.start)) return 'BW'; const v = num(e.start); return isFinite(v) ? fmt(v) : ''; }
   function nstat(t) { const el = $('nstat'); if (el) el.textContent = t; }
   function setStat(k, t) { const el = document.getElementById('s-' + k); if (el) el.textContent = t; }
 
-  /* App addition (d): no earlier week in this block → the newest other entry from P.history, labelled */
-  function histFor(k, m, name) {
-    if (!P.history || !name) return null;
-    const own = notes[k];
-    const bid = B && B.id;
-    return P.history.last(name, own && +own.at ? +own.at : null, (e) => e.id !== k && !(e.block === bid && +e.wk > m.wk));
-  }
-  function histLabel(h, name) {
-    const dt = h.at ? new Date(h.at).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) : h.date;
-    let where;
-    if (h.block === 'old') where = 'Old log, ' + dt;
-    else if (B && h.block === B.id) { const s = S.find((x) => x.id === h.sid); where = (s ? s.name : h.sid) + ', week ' + h.wk + ', ' + dt; }
-    else where = h.block + ', ' + dt;
-    return where + (low(h.name) !== low(name) ? ', as ' + h.name : '');
-  }
-
-  function logRow(k, x, count, vv, u) {
+  /* the sets a row shows: the plan's, or as many as its saved doc (or what's being typed) holds, so none is hidden */
+  const setCount = (k, need) => Math.max(need, setsOf(pend[k] || notes[k]).length);
+  function setCells(k, x, u, from, to) {
     const R = rng(x), rph = R ? (R.lo === R.hi ? String(R.hi) : R.lo + '–' + R.hi) : '';
-    let cells = '';
-    for (let i = 0; i < count; i++) cells += '<div class="set"><span>Set ' + (i + 1) + '</span><input id="k-' + k + '-' + i + '" data-i="' + i + '" data-f="kg" inputmode="decimal" maxlength="8" autocomplete="off" aria-label="Set ' + (i + 1) + ' weight in ' + u + '" disabled><span>×</span><input id="p-' + k + '-' + i + '" data-i="' + i + '" data-f="r" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="' + rph + '" aria-label="Set ' + (i + 1) + ' reps" disabled></div>';
-    const us = '<span class="us" role="group" aria-label="Weight unit">' + ['kg', 'lb'].map((x) => '<button type="button" data-k="' + k + '" data-u="' + x + '" aria-pressed="' + (x === u) + '">' + x + '</button>').join('') + '</span>';
-    return '<tr class="lg' + (SHORT && !S[cur].short.includes(meta[k].n) ? ' dim' : '') + '" data-k="' + k + '" data-v="' + vv.v + '" data-u="' + u + '"><td colspan="6" class="lgc" data-l=""><div class="last" id="l-' + k + '"></div><div class="sh"><span>Weight</span>' + us + '<span>× reps' + (x.fx ? ' (or seconds, metres)' : '') + '</span></div><div class="sets">' + cells + '</div>' +
-      '<div class="lgf"><button type="button" class="nb" data-k="' + k + '" disabled>Add note</button><span class="ss" id="s-' + k + '" role="status"></span></div>' +
-      '<label class="f nf" for="t-' + k + '" id="nf-' + k + '" hidden>Note<textarea id="t-' + k + '" maxlength="500" rows="2" placeholder="Failed a rep, changed the weight, something felt off" disabled></textarea></label></td></tr>';
+    let h = '';
+    for (let i = from; i < to; i++) h += '<div class="set"><span>' + (i + 1) + '</span><input id="k-' + k + '-' + i + '" data-i="' + i + '" data-f="kg" inputmode="decimal" maxlength="8" autocomplete="off" aria-label="Set ' + (i + 1) + ' weight in ' + u + '" disabled><span>×</span><input id="p-' + k + '-' + i + '" data-i="' + i + '" data-f="r" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="' + rph + '" aria-label="Set ' + (i + 1) + ' reps" disabled></div>';
+    return h;
   }
-  function rowFocused(k) { return [...document.querySelectorAll('#rows tr[data-k="' + k + '"]')].some((tr) => tr.contains(document.activeElement)); }
+  const card = (k) => document.querySelector('#rows .ex[data-k="' + k + '"]');
+  function rowFocused(k) { const c = card(k); return !!c && c.contains(document.activeElement); }
+  const sign = (d) => (d > 0 ? '+' : '−') + fmt(Math.abs(d));
+  /* the note: one line of its text while the field is closed. The field always holds the text, open or not */
+  function noteLine(k) {
+    const t = $('t-' + k), nf = $('nf-' + k), nt = $('nt-' + k), b = card(k).querySelector('.nb');
+    nt.textContent = t.value.trim(); nt.hidden = !nf.hidden || !nt.textContent;
+    b.textContent = !nf.hidden ? 'Hide note' : nt.textContent ? 'Edit note' : 'Add note';
+    b.setAttribute('aria-expanded', String(!nf.hidden));
+  }
+  /* the row has focus but nothing in it, and nothing on its way: a doc that syncs in now may fill it */
+  function idle(k) {
+    if (pend[k] || busy[k] || !notes[k] || !rowFocused(k)) return false;
+    return ![...card(k).querySelectorAll('.set input, textarea, .xn')].some((i) => i.value.trim());
+  }
+  /* an input filled while it has focus: its text is selected, so the next key replaces it as it would have in the
+     empty field; and it no longer counts as an empty set for the rest timer */
+  function filledUnder(a) {
+    if (!a || a !== document.activeElement || !a.value) return;
+    emptyAt = null;
+    try { a.setSelectionRange(0, a.value.length, 'backward'); } catch (e) {}
+  }
   /* fresh: the row was just rebuilt, so fill it from what's pending or saved */
   function refreshRow(k, fresh) {
-    const tr = document.querySelector('#rows tr.lg[data-k="' + k + '"]'); if (!tr) return;
-    const m = meta[k], v = tr.dataset.v, u = tr.dataset.u, xn = document.querySelector('#rows .xn[data-k="' + k + '"]');
-    const x = eff(exOf(m), v, xn ? xn.value : varOf(k).name), prev = prevFor(m, v, x.name), off = dbState !== 'on' || ro || !loaded;
-    const up = prev ? advice(x, setsOf(prev.d), planned(prev.other ? exOf(prev.d) : x, prev.w), u) : '';
-    const L = $('l-' + k);
-    const ps0 = prev && prev.other ? S.find((z) => z.id === prev.d.sid) : null;
-    if (prev) L.innerHTML = '<b>Week ' + prev.w + (ps0 ? '</b> <span class="hsrc">(' + esc(ps0.name) + '):</span> ' : ':</b> ') + esc(setsText(setsOf(prev.d), uOf(prev.d))) + (up ? '<span class="adv ' + up.c + '">' + esc(up.t) + '</span>' : '') + (str(prev.d.text) ? '<span class="pn">' + esc(str(prev.d.text)) + '</span>' : '');
-    else {
-      const h = histFor(k, m, x.name);
-      if (h) L.innerHTML = '<b>Last time</b> <span class="hsrc">(' + esc(histLabel(h, x.name)) + '):</span> ' + esc(setsText(h.sets.map((s) => ({ kg: s.w, r: s.r })), (h.sets[0] && h.sets[0].u) || 'kg')) + (h.text ? '<span class="pn">' + esc(h.text) + '</span>' : '');
-      else L.textContent = '';
+    const tr = card(k); if (!tr) return;
+    const m = meta[k], v = tr.dataset.v, u = tr.dataset.u, xn = tr.querySelector('.xn');
+    const x = eff(exOf(m), v, xn ? xn.value : varOf(k).name), prev = lastTime(k, m, v, x.name), off = dbState !== 'on' || ro || !loaded;
+    const rec = recFor(k, x, u, prev);
+    $('r-' + k).innerHTML = '<b' + (rec.n == null ? ' class="tx"' : '') + '>' + esc(rec.text) + '</b>' + (rec.d ? '<small>' + sign(rec.d) + '</small>' : '');
+    const L = $('l-' + k); L.hidden = !prev;
+    if (prev) {
+      const ps0 = prev.other ? S.find((z) => z.id === prev.d.sid) : null, ago = m.wk - prev.w;
+      L.innerHTML = '<span class="fl">' + (ago === 1 ? 'Last week' : ago === 0 ? 'This week' : 'Week ' + prev.w) + (ps0 ? ' · ' + esc(ps0.name) : '') + '</span><span class="fw">' + esc(setsText(setsOf(prev.d), uOf(prev.d))) + '</span>';
     }
-    const ps = prev ? setsOf(prev.d) : [], n = tr.querySelectorAll('.set').length, sk = startKg(x);
-    const keep = !fresh && !!(pend[k] || busy[k] || rowFocused(k)), src = pend[k] || notes[k], sets = setsOf(src);
+    const pn = $('pn-' + k); pn.textContent = prev ? str(prev.d.text) : ''; pn.hidden = !pn.textContent;
+    const ps = prev ? setsOf(prev.d) : [], had = tr.querySelectorAll('.set').length, n = Math.max(had, setCount(k, 0));
+    /* the saved doc holds more sets than the row shows: add them, without touching the inputs already there */
+    if (n > had) tr.querySelector('.sets').insertAdjacentHTML('beforeend', setCells(k, x, u, had, n));
+    const fill = !fresh && idle(k), keep = !fresh && !fill && !!(pend[k] || busy[k] || rowFocused(k)), src = pend[k] || notes[k], sets = setsOf(src);
     for (let i = 0; i < n; i++) {
-      const ki = $('k-' + k + '-' + i), ri = $('p-' + k + '-' + i), p = ps[i] || ps[ps.length - 1];
-      ki.placeholder = (up && up.kg) || (p && p.kg) || sk;
-      if (p && p.r && ps[i]) ri.placeholder = p.r;
+      const ki = $('k-' + k + '-' + i), ri = $('p-' + k + '-' + i);
+      ki.placeholder = rec.ph;
+      if (ps[i] && didRep(ps[i].r)) ri.placeholder = ps[i].r;
       ki.disabled = ri.disabled = off;
-      if (!keep) { ki.value = sets[i] ? sets[i].kg : ''; ri.value = sets[i] ? sets[i].r : ''; delete ki.dataset.auto; }
+      if (!keep || i >= had) { ki.value = sets[i] ? sets[i].kg : ''; ri.value = sets[i] ? sets[i].r : ''; delete ki.dataset.auto; }
     }
-    const t = $('t-' + k), nf = $('nf-' + k), b = tr.querySelector('.nb'), sel = document.querySelector('#rows .vsel[data-k="' + k + '"]');
+    const t = $('t-' + k), b = tr.querySelector('.nb'), sel = tr.querySelector('.vsel');
     t.disabled = off; b.disabled = off; if (sel) sel.disabled = swapOff(); if (xn) xn.disabled = swapOff();
-    if (!keep) { t.value = str(src && src.text); if (t.value) nf.hidden = false; }
-    b.textContent = nf.hidden ? (t.value ? 'Show note' : 'Add note') : 'Hide note';
+    if (!keep) t.value = str(src && src.text);
+    if (fill) filledUnder(document.activeElement);
+    noteLine(k);
   }
-  function exRows(e) {
+  const restText = (r) => { const t = str(r).trim(); return !t ? '' : /^none\b/i.test(t) ? t.replace(/^none\b/i, 'No rest') : 'Rest ' + t; };
+  function exCard(e) {
     const s = S[cur], w = W[wk - 1], k = nkey(wk, s.id, e.n);
     meta[k] = { wk: wk, sid: s.id, n: e.n };
     const vv = varOf(k), x = eff(e, vv.v, vv.name), u = rowU(k), sets = planned(e, wk), ef = x.fx || (x.hv ? (SHORT ? 'RIR 3' : w.h) : w.r);
-    const test = wk === 4 && e.hb ? '<span class="t4">Last set: reps-out, 1 in reserve</span>' : '';
     const dis = swapOff() ? ' disabled' : '', op = (val, t) => '<option value="' + val + '"' + (vv.v === val ? ' selected' : '') + '>' + t + '</option>';
-    const sel = '<label class="vs"><span>Swap</span><select class="vsel" data-k="' + k + '"' + dis + '>' + op('main', esc(e.name) + ' (planned)') + (e.alts || []).map((a, i) => op(IDS[i], esc(a.name) + (a.why ? ' · ' + esc(a.why) : ''))).join('') + op('x', 'Something else (type it in)') + '</select></label>' +
-      (vv.v === 'x' ? '<label class="xl">What you did instead<input class="xn" data-k="' + k + '" maxlength="60" autocomplete="off" list="tr-libnames" value="' + esc(vv.name) + '" placeholder="Exercise name"' + dis + '></label>' : '');
+    /* the select lies invisibly over the word "Swap": the phone's own picker, a full-size tap */
+    const sel = '<label class="vs"><select class="vsel" data-k="' + k + '" aria-label="Swap ' + esc(e.name) + '"' + dis + '>' + op('main', esc(e.name) + ' (planned)') + (e.alts || []).map((a, i) => op(IDS[i], esc(a.name) + (a.why ? ' · ' + esc(a.why) : ''))).join('') + op('x', 'Something else (type it in)') + '</select><span aria-hidden="true">' + (vv.v !== 'main' ? 'Swapped' : 'Swap') + '</span></label>';
     if (vv.v === 'x') libNames();
-    const title = vv.v === 'x' ? esc(vv.name) || 'Something else' : esc(x.name);
-    const dim = SHORT && !s.short.includes(e.n) ? ' dim' : '';
-    return '<tr class="ex' + (s.short.includes(e.n) ? ' short' : '') + dim + '" data-k="' + k + '"><td class="nm" data-l=""><span class="no">' + esc(e.n) + '</span><button type="button" class="exn" data-k="' + k + '"><strong>' + title + '</strong></button>' + (e.back ? '<span class="tag">Back</span>' : '') + (vv.v !== 'main' ? '<span class="tag n">Swapped</span>' : '') + (x.cue ? '<div class="cue">' + esc(x.cue) + '</div>' : '') + sel + '</td><td data-l="Sets × reps"><span class="sx">' + sets + ' × ' + esc(x.reps) + '</span></td><td data-l="Effort"><span class="nw">' + esc(ef) + '</span>' + test + '</td><td data-l="Rest" class="nw">' + esc(x.rest) + '</td><td data-l="Start (wk 1)" class="nw">' + (x.start ? esc(relU(x.start, u)) : 'Find it') + '</td><td data-l="Last logged">' + esc(x.last) + '</td></tr>' + logRow(k, x, sets, vv, u);
+    const title = vv.v === 'x' ? esc(vv.name) || 'Something else' : esc(x.name), short = SHORT && s.short.includes(e.n);
+    const us = '<span class="us" role="group" aria-label="Weight unit">' + ['kg', 'lb'].map((q) => '<button type="button" data-k="' + k + '" data-u="' + q + '" aria-pressed="' + (q === u) + '"><span>' + q + '</span></button>').join('') + '</span>';
+    return '<article class="ex' + (short ? ' short' : SHORT ? ' dim' : '') + '" data-k="' + k + '" data-v="' + vv.v + '" data-u="' + u + '">' +
+      '<div class="ex-h"><button type="button" class="exn" data-k="' + k + '"><span class="no">' + esc(e.n) + '</span><strong>' + title + '</strong></button>' + sel + '</div>' +
+      (vv.v === 'x' ? '<label class="f xl">What you did instead<input class="xn" data-k="' + k + '" maxlength="60" autocomplete="off" list="tr-libnames" value="' + esc(vv.name) + '" placeholder="Exercise name"' + dis + '></label>' : '') +
+      '<p class="ex-i">' + [sets + ' × ' + str(x.reps), ef, restText(x.rest)].filter(Boolean).map((t) => '<span>' + esc(t) + '</span>').join(' · ') + '</p>' +
+      (wk === 4 && e.hb ? '<p class="t4">Last set: max clean reps, leave 1</p>' : '') +
+      '<div class="figs"><div class="fig"><span class="fl">Today</span><span class="fv" id="r-' + k + '"></span></div><div class="fig" id="l-' + k + '" hidden></div></div>' +
+      '<p class="pn" id="pn-' + k + '" hidden></p>' +
+      '<div class="sets">' + setCells(k, x, u, 0, setCount(k, sets)) + '</div>' +
+      '<div class="lgf"><button type="button" class="nb" data-k="' + k + '" disabled>Add note</button><span class="ss" id="s-' + k + '" role="status"></span>' + us + '</div>' +
+      '<p class="nt" id="nt-' + k + '" hidden></p>' +
+      '<label class="f nf" for="t-' + k + '" id="nf-' + k + '" hidden><span class="sr">Note</span><textarea id="t-' + k + '" maxlength="500" rows="2" placeholder="Note" disabled></textarea></label></article>';
   }
   function swapRows(k, focus) {
-    const ex = document.querySelector('#rows tr.ex[data-k="' + k + '"]'), lg = document.querySelector('#rows tr.lg[data-k="' + k + '"]');
-    if (!ex) return;
-    ex.insertAdjacentHTML('beforebegin', exRows(exOf(meta[k]))); ex.remove(); if (lg) lg.remove();
-    refreshRow(k, true);
-    if (focus) { const f = document.querySelector('#rows tr[data-k="' + k + '"] ' + focus); if (f) f.focus(); }
-  }
-  /* best set of a row by estimated max (kept from the page for the hand-back table, which moves to Progress) */
-  function bestFor(sid, n) {
-    let bm = null, ba = null;
-    Object.keys(notes).forEach((k) => {
-      const d = notes[k]; if (d.sid !== sid || d.n !== n) return; const u = uOf(d), alt = vOf(d) !== 'main';
-      setsOf(d).forEach((s) => {
-        const r = parseInt(s.r, 10); if (!isFinite(r)) return; const v = num(s.kg), bw = isBW(s.kg) || !isFinite(v);
-        const c = { sc: bw ? r / 1000 : (u === 'lb' ? v / LB : v) * (1 + r / 30), t: (alt ? (str(d.name) || 'Something else') + ': ' : '') + (bw ? (s.kg || 'BW') : s.kg + ' ' + u) + ' × ' + r + ' (wk ' + (+d.wk || '?') + ')' };
-        if (alt) { if (!ba || c.sc > ba.sc) ba = c; } else if (!bm || c.sc > bm.sc) bm = c;
-      });
-    });
-    return (bm || ba || {}).t || '';
+    const ex = card(k); if (!ex) return;
+    ex.insertAdjacentHTML('beforebegin', exCard(exOf(meta[k]))); ex.remove();
+    refreshRow(k, true); restNext();
+    if (focus) { const f = card(k).querySelector(focus); if (f) f.focus({ preventScroll: true }); }
   }
   /* rows whose exercise or unit changed elsewhere are rebuilt, unless you're in them */
   function refresh() {
     if (!S.length || !$('rows')) return;
-    const nn = nextIdx(); if (nn !== next) { next = nn; plates(); doneLabel(); }
-    else if (visKey !== wk + ':' + visible().join(',')) plates();
-    document.querySelectorAll('#rows tr.lg').forEach((tr) => {
-      const k = tr.dataset.k;
-      if (!(pend[k] || busy[k] || rowFocused(k)) && (varOf(k).v !== tr.dataset.v || rowU(k) !== tr.dataset.u)) swapRows(k);
+    const nn = nextIdx(); if (nn !== next) { next = nn; sessions(); }
+    else if (visKey !== sessKey()) sessions();
+    document.querySelectorAll('#rows .ex').forEach((tr) => {
+      const k = tr.dataset.k, other = varOf(k).v !== tr.dataset.v || rowU(k) !== tr.dataset.u;
+      if (other && idle(k)) { // the same field again, in the rebuilt row
+        const a = document.activeElement; swapRows(k, a.id ? '#' + a.id : a.classList.contains('vsel') ? '.vsel' : '.nb'); filledUnder(document.activeElement);
+      } else if (other && !(pend[k] || busy[k] || rowFocused(k))) swapRows(k);
       else refreshRow(k);
     });
     $('done').disabled = !loaded;
+    restNext();
   }
   function capture(k) {
-    const tr = document.querySelector('#rows tr.lg[data-k="' + k + '"]'); if (!tr) return;
-    const n = tr.querySelectorAll('.set').length, sets = [], xn = document.querySelector('#rows .xn[data-k="' + k + '"]');
+    const tr = card(k); if (!tr) return;
+    const n = tr.querySelectorAll('.set').length, sets = [], xn = tr.querySelector('.xn');
     for (let i = 0; i < n; i++) sets.push({ kg: $('k-' + k + '-' + i).value.trim(), r: $('p-' + k + '-' + i).value.trim() });
     while (sets.length && !sets[sets.length - 1].kg && !sets[sets.length - 1].r) sets.pop();
     pend[k] = { sets: sets, text: $('t-' + k).value.trim(), v: tr.dataset.v, name: tr.dataset.v === 'x' && xn ? xn.value.trim() : '', u: tr.dataset.u, b: B ? B.id : undefined };
@@ -271,7 +349,7 @@
     });
   }
 
-  /* ---- plates, weeks, the sheet ---- */
+  /* ---- sessions, weeks, the sheet ---- */
   function nextIdx() { const id = P.program.next(); const i = S.findIndex((s) => s.id === id); return i < 0 ? 0 : i; }
   /* App: the selected week's sessions: its queue, then any other session with sets logged that week (the
      fallback of logging Full C on the page's Upper C / Lower C rows), so nothing logged is ever hidden */
@@ -286,46 +364,49 @@
   function dayOf(i) { const q = P.program.queue(wk), j = q.indexOf(S[i] && S[i].id); return j < 0 ? '' : P.program.days(wk)[j] || ''; }
   /* keep the open session one the selected week shows: else the next session, else the week's first */
   function fitCur() { if (!loaded) return; const v = visible(); if (!v.includes(cur)) cur = v.includes(next) ? next : v[0] != null ? v[0] : 0; }
-  let visKey = '';
-  function plate(i) {
-    const s = S[i], d = inWeek(i) ? dayOf(i) : 'logged'; // not in this week's queue: shown because it has sets that week
-    return '<button class="plate" type="button" data-i="' + i + '" aria-pressed="' + (i === cur) + '"><b>' + esc(s.name) + '</b><small>' + esc(s.tag) + '</small><i class="' + (i === next ? 'nx' : '') + '">' + esc(d) + (i === next ? (d ? ' · ' : '') + 'next up' : '') + '</i></button>';
+  /* finished that week: Done was tapped, or every planned set has reps */
+  function finished(i) {
+    const s = S[i], f = B && P.store.get('log/' + B.id + '/w' + wk + '-' + s.id + '.json');
+    if (f && f.done) return true;
+    return s.ex.every((e) => { const k = nkey(wk, s.id, e.n); return setsOf(pend[k] || notes[k]).filter((x) => x.r.trim()).length >= planned(e, wk); });
   }
-  function plates() {
-    const idx = visible();
-    visKey = wk + ':' + idx.join(',');
-    const grp = (i) => (/^upper(-|$)/.test(S[i].id) ? 'u' : /^lower(-|$)/.test(S[i].id) ? 'l' : 'f');
-    const fill = (id, g) => { const h = idx.filter((i) => grp(i) === g).map(plate).join(''); $(id).innerHTML = h; $(id).parentNode.hidden = !h; };
-    fill('pu', 'u'); fill('pl', 'l'); fill('pf', 'f');
-    const fs = idx.filter((i) => grp(i) === 'f');
-    $('pf-l').textContent = fs.length && fs.every((i) => /full/i.test(S[i].tag || '')) ? 'Full-body day' : 'Other days';
+  let visKey = '';
+  const sessKey = () => wk + ':' + visible().map((i) => i + (finished(i) ? 'd' : '')).join(',');
+  function sessions() {
+    const idx = visible(), nx = wk === P.program.week() ? next : -1; // "next" is this week's
+    visKey = sessKey();
+    const el = $('sessions');
+    el.classList.toggle('many', idx.length > 6);
+    el.innerHTML = idx.map((i) => {
+      const s = S[i], d = inWeek(i) ? dayOf(i) : 'Extra', fin = finished(i); // Extra: not in this week's queue, shown because it has sets that week
+      return '<button type="button" class="ses" data-i="' + i + '" aria-pressed="' + (i === cur) + '" aria-label="' + esc([s.name, d, fin ? 'finished' : '', i === nx ? 'next up' : ''].filter(Boolean).join(', ')) + '"><b>' + esc(s.name) + '</b><span>' + (fin ? '<i class="ok"></i>' : i === nx ? '<i class="nx"></i>' : '') + esc(d) + '</span></button>';
+    }).join('');
+    if (idx.length > 6) { const on = el.querySelector('[aria-pressed="true"]'); if (on) el.scrollLeft = on.offsetLeft - 60; }
   }
   function weeks() {
-    $('weeks').innerHTML = W.map((w) => '<button type="button" data-w="' + w.n + '" aria-pressed="' + (w.n === wk) + '">Week ' + esc(w.n) + ' · ' + esc(w.t) + '<span>' + esc(w.d) + '</span></button>').join('');
+    $('weeks').innerHTML = W.map((w) => '<button type="button" data-w="' + w.n + '" aria-pressed="' + (w.n === wk) + '" aria-label="Week ' + w.n + ', ' + esc(w.d) + '"><span>Wk ' + w.n + '</span></button>').join('');
   }
   /* after this one, in the selected week's queue (its first if this session isn't in it) */
   function afterCur() { const q = P.program.queue(wk), j = q.indexOf(S[cur].id), id = q[j < 0 ? 0 : (j + 1) % q.length]; const i = S.findIndex((s) => s.id === id); return i < 0 ? (cur + 1) % S.length : i; }
-  function doneLabel() { const b = $('done'); if (b && S.length) b.textContent = 'Done: next up is ' + S[afterCur()].name; }
   function shortBanner() {
-    const el = $('shortday'); if (!el) return;
-    el.hidden = !SHORT;
-    el.innerHTML = SHORT ? '<b>Short day.</b> Last night was under 5 hours or 3+ wake-ups. Do the red-numbered lifts (about 30 minutes), heavy lifts at RIR 3, then go home. The rest are dimmed; log them if you do them.' : '';
+    const el = $('shortday'), sh = S[cur].short; el.hidden = !SHORT;
+    el.textContent = SHORT ? 'Short day: ' + (sh.length > 1 ? sh.slice(0, -1).join(', ') + ' and ' + sh[sh.length - 1] : sh.join('')) + ' only, heavy lifts at RIR 3.' : '';
   }
   function sheet() {
     flushAll();
-    const s = S[cur], w = W[wk - 1], sh = s.short;
+    const s = S[cur], M = $('tr-main');
     SHORT = wk === P.program.week() && P.program.shortDay(P.dayKey());
-    $('sname').textContent = s.name + ': ' + s.tag;
-    const dy = inWeek(cur) ? dayOf(cur) : 'not in week ' + wk + '\'s plan, shown because it has sets logged';
-    $('smeta').innerHTML = '<b>' + esc(s.time) + '</b> · short day: ' + esc(sh.join(', ')) + ' (about 30 min) · ' + (dy ? esc(dy) + ' · ' : '') + 'week ' + wk + ', ' + esc(w.d);
-    $('swarm').textContent = s.warm;
+    M.dataset.sid = s.id; M.dataset.wk = wk; M.dataset.dates = W[wk - 1].d; // what is open, for tests and tools/smoke_app.py
+    $('sname').textContent = s.name;
+    $('smeta').textContent = [s.tag, s.time, inWeek(cur) ? dayOf(cur) : 'Extra'].filter(Boolean).join(' · ');
+    $('swarm').textContent = s.warm; $('tr-warm').hidden = !s.warm;
     shortBanner();
-    $('rows').innerHTML = s.ex.map(exRows).join('');
-    document.querySelectorAll('#rows tr.lg').forEach((tr) => refreshRow(tr.dataset.k, true));
-    doneLabel();
+    $('rows').innerHTML = s.ex.map(exCard).join('');
+    document.querySelectorAll('#rows .ex').forEach((tr) => refreshRow(tr.dataset.k, true));
     $('done').disabled = !loaded;
+    restNext();
   }
-  function render() { if (!S.length) return; fitCur(); plates(); weeks(); sheet(); }
+  function render() { if (!S.length) return; fitCur(); sessions(); weeks(); sheet(); }
   const wkQ = () => (wk !== P.program.week() ? '?w=' + wk : '');
   const setRoute = () => P.go('#/train/' + S[cur].id + wkQ(), { replace: true });
 
@@ -348,23 +429,26 @@
       if (qw >= 1 && qw <= W.length) wk = qw;
     }
     $('tr-empty').hidden = true; $('tr-main').hidden = false;
-    const foot = ((b.prose && b.prose.howToLog) || '').replace('it saves to this page', 'it saves on this phone first, then syncs');
-    $('tr-foot').innerHTML = P.prose ? P.prose(foot) : esc(foot);
     built = true;
     return true;
   }
   function empty() {
     if (!root) return;
     $('tr-main').hidden = true; $('tr-empty').hidden = false;
-    $('tr-empty').innerHTML = P.noProgram('sub');
+    $('tr-empty').innerHTML = P.noProgram('mut');
     P.store.ready.then(() => {
       if (S.length) return;
-      $('tr-empty').innerHTML = P.noProgram('sub');
+      $('tr-empty').innerHTML = P.noProgram('mut');
     });
   }
 
-  /* ---- App addition (c): rest timer ---- */
-  const rest = { end: 0, iv: null, lock: null, label: '', hide: null };
+  /* ---- the rest timer ----
+     One bar that carries on through the session. Typing reps into an empty set works out the next set (below) and
+     counts down the rest of the lift just done; at zero "Go" for 20 s, then it counts up quietly, until the next set
+     is logged, ✕, or 10 minutes. Everything runs from the end time, so it is right after the phone was locked. */
+  const GO_MS = 20000, OVER_MS = 600000;
+  let emptyAt = null; // the reps input that was empty when it got focus: only that starts a rest, not a correction
+  const rest = { on: false, end: 0, phase: '', iv: null, lock: null, from: null, next: null, label: '' };
   function restSecs(t) {
     const s = String(t || '').trim().toLowerCase();
     if (/^none\b/.test(s)) return 0;
@@ -373,6 +457,30 @@
     const v = parseFloat(m[1].replace(',', '.'));
     return Math.round(/^m/.test(m[2]) ? v * 60 : v);
   }
+  /* "3a" and "3b" are one group */
+  const grpOf = (n) => String(n).replace(/[a-z]+$/i, '');
+  /* what comes after set i of row k in the open session: the group's next member with an empty set, cycling; alone,
+     the same lift's next empty set; then the first empty set of the lifts after it, then of the ones before it. On a
+     short day only the short lifts are moved on to. "Empty" = no reps in the inputs now. */
+  function nextSet(k, i) {
+    const s = S[cur], at = s.ex.findIndex((e) => nkey(wk, s.id, e.n) === k); if (at < 0) return null;
+    const empties = (e) => [...(card(nkey(wk, s.id, e.n)) || { querySelectorAll: () => [] }).querySelectorAll('.set input[data-f="r"]')].filter((q) => !q.value.trim()).map((q) => +q.dataset.i);
+    const pick = (e, after) => { const q = empties(e); if (!q.length) return null; const j = q.find((n) => n > after); return { k: nkey(wk, s.id, e.n), i: j == null ? q[0] : j, same: true }; };
+    const grp = s.ex.filter((e) => grpOf(e.n) === grpOf(s.ex[at].n)), g = grp.indexOf(s.ex[at]);
+    for (let j = 1; j <= grp.length; j++) { const e = grp[(g + j) % grp.length], r = pick(e, e === s.ex[at] ? i : -1); if (r) return r; }
+    const rest2 = s.ex.slice(at + 1).concat(s.ex.slice(0, at)).filter((e) => !grp.includes(e) && !(SHORT && !s.short.includes(e.n)));
+    for (const e of rest2) { const r = pick(e, -1); if (r) return Object.assign(r, { same: false }); }
+    return null;
+  }
+  const doneAs = (k) => { const c = card(k), xn = c && c.querySelector('.xn'); return eff(exOf(meta[k]), c ? c.dataset.v : 'main', xn ? xn.value : varOf(k).name); };
+  /* the rest after row k, with nx still to do. "none, then 3b" with 3b's set to do: no rest. When the pair's
+     other lift is finished: that lift's rest, so a pair always ends in one */
+  function restAfter(k, nx) {
+    const x = doneAs(k), v = restSecs(x.rest); if (v) return v;
+    if (nx.same && nx.k !== k) return 0;
+    const s = S[cur], n = meta[k].n;
+    return s.ex.filter((e) => grpOf(e.n) === grpOf(n) && e.n !== n).map((e) => restSecs(doneAs(nkey(wk, s.id, e.n)).rest)).find((q) => q) || 0;
+  }
   function restEl() {
     let el = $('rest');
     if (el) return el;
@@ -380,49 +488,69 @@
     el.id = 'rest';
     el.className = 'rest';
     el.hidden = true;
-    el.innerHTML = '<span class="rest-l">Rest</span><b class="rest-t" id="rest-t" role="timer" aria-live="off">0:00</b><span class="rest-n" id="rest-n"></span><button type="button" class="rest-add" data-s="30">+30 s</button><button type="button" class="rest-x" aria-label="Dismiss the rest timer">✕</button>';
-    document.body.appendChild(el);
+    el.innerHTML = '<b class="rest-t" id="rest-t" role="timer" aria-live="off">0:00</b><button type="button" class="rest-n" id="rest-n"></button><button type="button" class="rest-add" data-s="30">+30 s</button><button type="button" class="rest-x" aria-label="Dismiss the rest timer">✕</button>';
+    document.body.insertBefore(el, $('tabbar'));
     el.querySelector('.rest-x').addEventListener('click', stopRest);
-    el.querySelector('.rest-add').addEventListener('click', () => { if (rest.end) { rest.end = Math.max(rest.end, Date.now()) + 30000; el.classList.remove('over'); lockOn(); tick(); } });
+    el.querySelector('.rest-add').addEventListener('click', () => { if (rest.on) { rest.end = Math.max(rest.end, Date.now()) + 30000; rest.phase = 'count'; lockOn(); tick(); } });
+    $('rest-n').addEventListener('click', () => {
+      const n = rest.next; if (!n) return;
+      goTo = n.k;
+      P.go('#/train/' + n.sid + '?w=' + n.wk);
+    });
     return el;
   }
   async function lockOn() {
-    try { if (!rest.lock && navigator.wakeLock && document.visibilityState === 'visible') { rest.lock = await navigator.wakeLock.request('screen'); rest.lock.addEventListener('release', () => { rest.lock = null; }); } } catch (e) { rest.lock = null; }
+    try { if (!rest.lock && navigator.wakeLock && document.visibilityState === 'visible') { rest.lock = await navigator.wakeLock.request('screen'); rest.lock.addEventListener('release', () => { rest.lock = null; }); if (rest.phase !== 'count') lockOff(); } } catch (e) { rest.lock = null; }
   }
   function lockOff() { try { if (rest.lock) rest.lock.release(); } catch (e) {} rest.lock = null; }
+  const clock = (q) => Math.floor(q / 60) + ':' + String(q % 60).padStart(2, '0');
   function tick() {
-    const el = restEl(), left = Math.ceil((rest.end - Date.now()) / 1000);
-    const t = $('rest-t');
-    if (left > 0) { t.textContent = Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0'); return; }
-    t.textContent = 'Go';
-    if (!el.classList.contains('over')) {
-      el.classList.add('over');
-      try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
-      lockOff();
-      clearInterval(rest.iv); rest.iv = null;
-      clearTimeout(rest.hide); rest.hide = setTimeout(stopRest, 20000);
+    if (!rest.on) return;
+    const el = restEl(), t = $('rest-t'), ms = rest.end - Date.now();
+    if (ms <= -OVER_MS) { stopRest(); return; }
+    if (ms <= 0 && rest.phase === 'count') {
+      rest.phase = 'over'; lockOff();
+      if (ms > -GO_MS) try { if (navigator.vibrate) navigator.vibrate([180, 80, 180]); } catch (e) {}
     }
+    el.classList.toggle('over', ms <= 0 && ms > -GO_MS);
+    t.textContent = ms > 0 ? clock(Math.ceil(ms / 1000)) : ms > -GO_MS ? 'Go' : '+' + clock(Math.floor(-ms / 1000));
   }
-  function startRest(secs, label) {
-    if (!secs) return;
-    const el = restEl();
-    rest.end = Date.now() + secs * 1000;
-    clearTimeout(rest.hide);
-    el.classList.remove('over');
-    $('rest-n').textContent = label || '';
-    el.hidden = false;
-    document.body.classList.add('resting');
+  /* reps typed into an empty set: start again from here, or stop when nothing is left to do */
+  function restFrom(k, i) {
+    const nx = nextSet(k, i);
+    if (!nx) { stopRest(); return; }
+    const secs = restAfter(k, nx);
+    Object.assign(rest, { on: true, end: Date.now() + secs * 1000, phase: secs ? 'count' : 'over', from: { wk: wk, sid: S[cur].id, k: k, i: i } });
+    restNext();
+    restEl().hidden = false;
     clearInterval(rest.iv); rest.iv = setInterval(tick, 250);
     tick();
-    lockOn();
+    if (secs) lockOn(); else lockOff();
+  }
+  /* keep the Next label right while its session is on screen (a weight typed, a unit switched, a set filled in) */
+  function restNext() {
+    const f = rest.from;
+    if (!rest.on || !f || !S[cur] || f.wk !== wk || f.sid !== S[cur].id || !card(f.k)) return;
+    const nx = nextSet(f.k, f.i); if (!nx) { stopRest(); return; }
+    /* the weight typed, else today's recommendation as the card shows it (with its own unit) */
+    const c = card(nx.k), w = $('k-' + nx.k + '-' + nx.i).value.trim(), r = rowRec(nx.k);
+    const wt = w ? (/[a-z]/i.test(w) ? w : w + ' ' + c.dataset.u) : /\d/.test(r.text) ? r.text : /\d/.test(r.ph) ? r.ph + ' ' + c.dataset.u : '';
+    const name = doneAs(nx.k).name || 'Something else', at = 'set ' + (nx.i + 1) + (wt ? ' · ' + wt : '');
+    rest.next = { k: nx.k, i: nx.i, wk: wk, sid: S[cur].id };
+    const b = (restEl(), $('rest-n'));
+    b.innerHTML = '<span>Next: ' + esc(name) + '</span> <span>' + esc(at) + '</span>';
+    b.setAttribute('aria-label', 'Next: ' + name + ', ' + at + '. Show it');
   }
   function stopRest() {
     const el = $('rest'); if (el) el.hidden = true;
-    document.body.classList.remove('resting');
-    clearInterval(rest.iv); rest.iv = null; clearTimeout(rest.hide); rest.end = 0;
+    clearInterval(rest.iv);
+    Object.assign(rest, { on: false, end: 0, phase: '', iv: null, from: null, next: null });
     lockOff();
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rest.iv) lockOn(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && rest.on) { tick(); if (rest.phase === 'count') lockOn(); } });
+  /* the Next label was tapped: Train opens that session, then brings the exercise into view */
+  let goTo = '';
+  function goneTo() { const c = card(goTo); goTo = ''; if (c) P.reveal(c, 'start'); }
 
   /* ---- App addition (b): library names for "Something else" ---- */
   let libDone = false;
@@ -437,44 +565,42 @@
 
   /* ---- App addition (a): exercise sheet on name tap ---- */
   function openExercise(k) {
-    const tr = document.querySelector('#rows tr.lg[data-k="' + k + '"]'); if (!tr) return;
-    const xn = document.querySelector('#rows .xn[data-k="' + k + '"]');
-    const x = eff(exOf(meta[k]), tr.dataset.v, xn ? xn.value : varOf(k).name);
+    if (!card(k)) return;
+    const x = doneAs(k);
     if (!x || !x.name) return;
     const info = { cue: x.cue || '', why: x.why || '', rest: x.rest || '' };
     if (P.library && P.library.sheet) { try { P.library.sheet(x.name, info); return; } catch (e) { console.error(e); } }
-    P.sheet('<div class="exs">' + (info.cue ? '<p>' + esc(info.cue) + '</p>' : '') + (info.why ? '<p class="sub">Swap: ' + esc(info.why) + '</p>' : '') + (info.rest ? '<p class="sub">Rest: ' + esc(info.rest) + '</p>' : '') + '<p class="sub">The exercise library isn\'t loaded yet.</p></div>', { title: x.name });
+    P.sheet('<div>' + (info.cue ? '<p>' + esc(info.cue) + '</p>' : '') + (info.why ? '<p class="mut">Swap: ' + esc(info.why) + '</p>' : '') + (info.rest ? '<p class="mut">Rest: ' + esc(info.rest) + '</p>' : '') + '</div>', { title: x.name });
   }
 
   /* ---- mount: the page's markup and handlers ---- */
   function mount(el) {
     root = el;
     el.innerHTML =
-      '<div id="tr-empty" class="band"><div class="in"><h2>Loading the program…</h2></div></div>' +
-      '<div id="tr-main" hidden>' +
-      '<div class="band top trtop"><div class="in"><div class="bars" id="plates"><div><p class="bl">Upper days</p><nav class="bar" id="pu" aria-label="Upper sessions"></nav></div><div><p class="bl">Lower days</p><nav class="bar" id="pl" aria-label="Lower sessions"></nav></div><div hidden><p class="bl" id="pf-l">Full-body day</p><nav class="bar" id="pf" aria-label="Other sessions"></nav></div></div></div></div>' +
-      '<section class="band" id="sheet"><div class="in">' +
-      '<div class="weeks" id="weeks" aria-label="Week"></div>' +
+      '<div id="tr-empty" class="page"><h2>Loading the program…</h2></div>' +
+      '<div id="tr-main" class="page tr" hidden>' +
+      '<div class="seg" id="weeks" role="group" aria-label="Week"></div>' +
+      '<div class="sess" id="sessions" role="group" aria-label="Session"></div>' +
+      '<div class="tr-h"><h2 id="sname"></h2><p class="mut" id="smeta"></p></div>' +
+      '<details class="tr-warm" id="tr-warm"><summary>Warm-up</summary><p id="swarm"></p></details>' +
       '<p class="shortday" id="shortday" role="status" hidden></p>' +
-      '<div class="shead"><h2 id="sname"></h2><p class="meta" id="smeta"></p></div>' +
-      '<p class="warm" id="swarm"></p>' +
-      '<p class="nstat" id="nstat" role="status"></p>' +
-      '<div class="scroll"><table class="stack"><thead><tr><th>Exercise</th><th>Sets × reps</th><th>Effort</th><th>Rest</th><th>Start (wk 1)</th><th>Last logged</th></tr></thead><tbody id="rows"></tbody></table></div>' +
-      '<div class="foot"><button class="done" id="done" type="button" disabled></button><p id="tr-foot"></p></div>' +
-      '</div></section></div><datalist id="tr-libnames"></datalist>';
+      '<p class="mut" id="nstat" role="status"></p>' +
+      '<div id="rows"></div>' +
+      '<button class="done" id="done" type="button" disabled>Done</button>' +
+      '</div><datalist id="tr-libnames"></datalist>';
 
-    $('plates').addEventListener('click', (e) => { const b = e.target.closest('.plate'); if (!b) return; cur = +b.dataset.i; setRoute(); render(); });
+    $('sessions').addEventListener('click', (e) => { const b = e.target.closest('.ses'); if (!b) return; cur = +b.dataset.i; setRoute(); render(); });
     $('weeks').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; wk = +b.dataset.w; fitCur(); setRoute(); render(); });
     $('done').addEventListener('click', onDone);
     $('rows').addEventListener('click', (e) => {
       const xb = e.target.closest('.exn'); if (xb) { openExercise(xb.dataset.k); return; }
       const ub = e.target.closest('.us button');
       if (ub) {
-        const k = ub.dataset.k, u = ub.dataset.u, tr = document.querySelector('#rows tr.lg[data-k="' + k + '"]'); if (!tr || tr.dataset.u === u) return;
-        const vv = varOf(k), xn = document.querySelector('#rows .xn[data-k="' + k + '"]'), x = eff(exOf(meta[k]), vv.v, xn ? xn.value : vv.name);
+        const k = ub.dataset.k, u = ub.dataset.u, tr = card(k); if (!tr || tr.dataset.u === u) return;
+        const vv = varOf(k), xn = tr.querySelector('.xn'), x = eff(exOf(meta[k]), vv.v, xn ? xn.value : vv.name);
         setPref(x.name, u);
         /* relabel what's typed or saved; nothing is converted */
-        const has = [...tr.querySelectorAll('input')].some((i) => i.value.trim()) || $('t-' + k).value.trim() || (notes[k] && setsOf(notes[k]).length);
+        const has = [...tr.querySelectorAll('.set input')].some((i) => i.value.trim()) || $('t-' + k).value.trim() || (notes[k] && setsOf(notes[k]).length);
         if (has && !ro && dbState === 'on' && loaded) { capture(k); pend[k].u = u; }
         tr.dataset.u = u; swapRows(k, '.us button[data-u="' + u + '"]');
         if (pend[k]) flush(k);
@@ -484,7 +610,7 @@
       const nb = e.target.closest('.nb'); if (!nb) return;
       const k = nb.dataset.k, nf = $('nf-' + k); nf.hidden = !nf.hidden;
       if (nf.hidden && tm[k]) flush(k);
-      nb.textContent = nf.hidden ? ($('t-' + k).value ? 'Show note' : 'Add note') : 'Hide note';
+      noteLine(k);
       if (!nf.hidden) $('t-' + k).focus();
     });
     $('rows').addEventListener('change', (e) => {
@@ -498,21 +624,17 @@
       swapRows(k, p.v === 'x' ? '.xn' : '.vsel'); flush(k);
     });
     $('rows').addEventListener('input', (e) => {
-      const t = e.target, tr = t.closest('tr[data-k]'); if (!tr || ro) return;
+      const t = e.target, tr = t.closest('.ex'); if (!tr || ro) return;
       const k = tr.dataset.k;
       if (t.classList.contains('xn')) { capture(k); const st = tr.querySelector('strong'); if (st) st.textContent = t.value.trim() || 'Something else'; setStat(k, '…'); schedule(k, 900); return; }
-      if (!tr.classList.contains('lg')) return;
+      if (t.classList.contains('vsel')) return; // the swap list saves on change
       delete t.dataset.auto;
       if (t.dataset.f === 'kg') { let j = +t.dataset.i + 1, el2; while ((el2 = document.getElementById('k-' + k + '-' + j))) { if (el2.value === '' || el2.dataset.auto === '1') { el2.value = t.value; el2.dataset.auto = '1'; } j++; } }
       capture(k); setStat(k, '…'); schedule(k, 900);
-      if (t.dataset.f === 'r' && t.value.trim()) {
-        const xn = document.querySelector('#rows .xn[data-k="' + k + '"]');
-        const x = eff(exOf(meta[k]), tr.dataset.v, xn ? xn.value : varOf(k).name);
-        startRest(restSecs(x.rest), x.name + ', set ' + (+t.dataset.i + 1));
-      }
+      if (t.dataset.f === 'r' && t.value.trim() && emptyAt === t) { emptyAt = null; restFrom(k, +t.dataset.i); } else restNext();
     });
-    $('rows').addEventListener('focusout', (e) => { const tr = e.target.closest('tr[data-k]'); if (tr && tm[tr.dataset.k]) flush(tr.dataset.k); });
-    $('rows').addEventListener('focusin', (e) => { if (e.target.classList.contains('xn')) libNames(); });
+    $('rows').addEventListener('focusout', (e) => { const tr = e.target.closest('.ex'); if (tr && tm[tr.dataset.k]) flush(tr.dataset.k); });
+    $('rows').addEventListener('focusin', (e) => { const t = e.target; emptyAt = t.dataset.f === 'r' && !t.value.trim() ? t : null; if (t.classList.contains('xn')) libNames(); });
 
     const away = () => { flushAll(); P.store.flush(); };
     window.addEventListener('pagehide', away);
@@ -553,13 +675,14 @@
     b.disabled = true;
     flushAll();
     const s = S[cur];
+    stopRest();
     try { await P.program.done(wk, s.id); } catch (e) { b.disabled = false; P.toast('Couldn\'t save Done on this phone. Try again.'); return; }
     P.store.flush();
     const after = afterCur();
     next = nextIdx(); cur = visible().includes(next) ? next : after;
     setRoute(); render();
-    const sh = $('sheet'); if (sh) sh.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    P.toast(s.name + ' done. Next up: ' + S[cur].name + '.');
+    P.scrollTop(true);
+    P.toast(s.name + ' done. Next: ' + S[cur].name + '.');
   }
 
   P.tab('train', {
@@ -567,17 +690,24 @@
     mount: mount,
     show(el, args) {
       const had = S.length > 0;
-      if (!useBlock()) return;
+      if (!useBlock()) return undefined;
       let changed = !had;
       const sid = args && args.path && args.path[0];
       const qw = parseInt(args && args.query && args.query.w, 10);
       if (sid) { const i = S.findIndex((s) => s.id === sid); if (i >= 0 && i !== cur) { cur = i; changed = true; } }
       if (qw >= 1 && qw <= W.length && qw !== wk) { wk = qw; changed = true; }
       if (changed) { const was = cur; fitCur(); if (cur !== was) setRoute(); render(); }
+      return goTo ? goneTo : undefined;
     },
     hide() { flushAll(); },
   });
 
-  /* for tests and later tabs */
-  P.train = { bestFor: (sid, n) => bestFor(sid, n), restSecs: restSecs, state: () => ({ wk: wk, cur: S[cur] && S[cur].id, next: S[next] && S[next].id, loaded: loaded, short: SHORT }) };
+  /* for tests */
+  P.train = {
+    restSecs: restSecs,
+    recommend: recommend,
+    recFor: rowRec,
+    rest: () => ({ on: rest.on, phase: rest.phase, end: rest.end, next: rest.next }),
+    state: () => ({ wk: wk, cur: S[cur] && S[cur].id, next: S[next] && S[next].id, loaded: loaded, short: SHORT }),
+  };
 })();

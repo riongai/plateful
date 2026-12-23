@@ -13,22 +13,20 @@
     const st = P.store ? P.store.status() : { state: 'local' };
     const html =
       '<form class="set-form" id="gh-form" autocomplete="off" novalidate>' +
-      '<h4>Sync with GitHub</h4>' +
-      '<p class="sub">Your log is saved on this phone first, then copied to your private data repo when there is signal.</p>' +
+      '<h4>Sync</h4>' +
       '<p class="set-st" id="set-st">' + esc(P.statusText(st)) + (st.error ? ' · ' + esc(st.error) : '') + '</p>' +
       '<div class="set-grid">' +
       '<label class="f">Owner<input id="gh-owner" value="' + esc(gh.owner) + '" autocapitalize="off" spellcheck="false"></label>' +
       '<label class="f">Repo<input id="gh-repo" value="' + esc(gh.repo) + '" autocapitalize="off" spellcheck="false"></label>' +
       '<label class="f">Branch<input id="gh-branch" value="' + esc(gh.branch) + '" autocapitalize="off" spellcheck="false"></label>' +
       '</div>' +
-      '<label class="f">Token<input id="gh-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (has ? 'Saved on this phone (type to replace)' : 'Fine-grained token, Contents read and write') + '"></label>' +
-      '<p class="sub small">A fine-grained token with access to this one repo only, Contents: read and write. It stays on this phone.</p>' +
-      '<div class="set-btns"><button type="submit" class="done" id="gh-save">Save and connect</button><button type="button" class="nb" id="gh-test">Test</button><button type="button" class="nb" id="gh-sync"' + (has ? '' : ' disabled') + '>Sync now</button><button type="button" class="nb" id="gh-off"' + (has ? '' : ' disabled') + '>Disconnect</button></div>' +
+      '<label class="f">Token<input id="gh-token" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="' + (has ? 'Saved on this phone' : 'GitHub token') + '"></label>' +
+      '<div class="btns"><button type="submit" class="done" id="gh-save">Save and connect</button><button type="button" class="nb" id="gh-test">Test</button><button type="button" class="nb" id="gh-sync"' + (has ? '' : ' disabled') + '>Sync now</button><button type="button" class="nb" id="gh-off"' + (has ? '' : ' disabled') + '>Disconnect</button></div>' +
       '<p class="set-msg" id="gh-msg" role="status"></p>' +
       '</form>' +
       '<h4>Watch data</h4>' + watchHtml() +
       '<h4>Theme</h4>' +
-      '<div class="weeks set-theme" role="group" aria-label="Theme">' + ['system', 'light', 'dark'].map((t) => '<button type="button" data-t="' + t + '" aria-pressed="' + (t === theme) + '">' + t.charAt(0).toUpperCase() + t.slice(1) + '</button>').join('') + '</div>';
+      '<div class="seg set-theme" role="group" aria-label="Theme">' + ['system', 'light', 'dark'].map((t) => '<button type="button" data-t="' + t + '" aria-pressed="' + (t === theme) + '"><span>' + t.charAt(0).toUpperCase() + t.slice(1) + '</span></button>').join('') + '</div>';
     const close = P.sheet(html, { title: 'Settings' });
     const box = document.querySelector('.sheet-back:last-of-type .sheet');
     const q = (id) => box.querySelector('#' + id);
@@ -49,7 +47,7 @@
       P.setPref('gh', c);
       gh.token = c.token;
       q('gh-token').value = '';
-      q('gh-token').placeholder = 'Saved on this phone (type to replace)';
+      q('gh-token').placeholder = 'Saved on this phone';
       q('gh-off').disabled = false; q('gh-sync').disabled = false;
       msg(P.test ? 'Saved. (Test build: syncing uses the in-memory repo.)' : 'Saved. Syncing…');
       if (P.store) P.store.reconnect();
@@ -68,9 +66,9 @@
       P.setPref('gh', c);
       gh.token = '';
       q('gh-token').value = '';
-      q('gh-token').placeholder = 'Fine-grained token, Contents read and write';
+      q('gh-token').placeholder = 'GitHub token';
       q('gh-off').disabled = true; q('gh-sync').disabled = true;
-      msg('Disconnected. The token is removed from this phone; your log stays here and syncs when you connect again.');
+      msg('Disconnected. Your log stays on this phone.');
       if (P.store) P.store.reconnect();
     });
     q('w-get').addEventListener('click', () => { if (P.health) P.health.requested(); });
@@ -89,10 +87,9 @@
     const last = P.health ? P.health.last() : null;
     const n = P.health ? P.health.nights().length : 0;
     const when = last ? last.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + P.hhmm(last.getTime()) : '';
-    return '<p class="sub">An iPhone shortcut reads sleep, HRV, resting heart rate and active energy from Apple Health and sends them to your data repo. Today uses last night\'s sleep when you haven\'t typed it; Progress shows the rest.</p>' +
-      '<p class="set-st" id="w-st">' + (last ? 'Newest watch data: ' + esc(when) + ' · ' + n + (n === 1 ? ' night' : ' nights') + ' of sleep on this phone' : 'No watch data yet.') + '</p>' +
-      '<div class="set-btns"><a class="nb" id="w-guide" href="help/watch-shortcut.html">Setup steps</a><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>' +
-      '<p class="set-hand"><button type="button" id="w-help">Build it by hand</button> if the ready-made shortcut won\'t open.</p>';
+    return '<p class="set-st" id="w-st">' + (last ? 'Newest ' + esc(when) + ' · ' + n + (n === 1 ? ' night' : ' nights') : 'No watch data yet.') + '</p>' +
+      '<div class="btns"><a class="nb" id="w-guide" href="help/watch-shortcut.html">Setup steps</a><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>' +
+      '<button type="button" class="qb" id="w-help">Build it by hand</button>';
   }
   /* Setup steps is the picture guide help/watch-shortcut.html, a page of its own (its "Back to Plateful" link returns
      to Today). The by-hand recipe, help/watch-shortcut.md, opens here in a sheet (both precached by the service worker) */
@@ -100,7 +97,7 @@
   async function openHelp() {
     const box = document.createElement('div');
     box.className = 'md set-help';
-    box.innerHTML = '<p class="sub">Loading…</p>';
+    box.innerHTML = '<p class="mut">Loading…</p>';
     P.sheet(box, { title: 'Watch data: build it by hand' });
     try {
       if (helpText == null) {
@@ -110,7 +107,7 @@
       }
       box.innerHTML = P.md ? P.md(helpText) : '<pre>' + esc(helpText) + '</pre>';
     } catch (e) {
-      box.innerHTML = '<p class="sub">The setup steps couldn\'t be loaded. Open the app once with signal, then try again.</p>';
+      box.innerHTML = '<p class="mut">Couldn\'t load the steps. Try again with signal.</p>';
     }
   }
 

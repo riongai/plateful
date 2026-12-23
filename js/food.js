@@ -12,6 +12,7 @@
   const esc = P.esc;
   const r0 = (n) => Math.round(n);
   const r1 = (n) => Math.round(n * 10) / 10;
+  const r2 = (n) => Math.round(n * 100) / 100;
   const num = (v) => +v || 0;
   const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -277,8 +278,6 @@
   function daysLeftOf(k) { return 7 - (keyToDate(k).getDay() + 6) % 7; }
   /* a day's base on its week's maintenance (the formula, or the measured chain's U) */
   function baseCalc(p, d, M) { M = M || maintFor(p, d); return calc(p, isDrinking(d), M.U, M.bmrFloor); }
-  /* a day with something logged but under half of its base: counted as on target, and flagged as such */
-  function isPartial(p, d) { const t = totals(d); return t.n > 0 && t.kcal < baseCalc(p, d).base / 2; }
   /* the finished days of k's week share k's maintenance M */
   function carryFor(p, k, M) {
     let carry = 0, partial = 0;
@@ -401,7 +400,6 @@
     if (day > today) day = today;
     const T = shown(day), t = totals(day);
     renderStart();
-    renderProfileLine(T);
     renderDate(today);
     renderDayType(T);
     renderHeadline(T, t);
@@ -409,7 +407,6 @@
     renderLog(t, today);
     renderWeek(today);
     renderReadout(T);
-    renderMaint(T);
     renderRecent();
   }
   /* the first-run card waits for the first pull, so a profile still on its way doesn't flash it */
@@ -419,86 +416,47 @@
     const el = $('fd-start'); if (!el) return;
     el.hidden = !ready || !!profileFile();
   }
-  function renderProfileLine(T) {
-    const pf = profileFile(), p = normProfile(pf);
-    const goalTxt = p.goal < 0 ? (Math.abs(p.goal) + '% deficit') : p.goal > 0 ? ('+' + p.goal + '% surplus') : 'maintenance';
-    $('fd-pline').textContent = p.weight + ' kg · ' + p.height + ' cm · ' + p.age + ' yrs · ' + T.base + ' kcal ' + goalTxt + (pf ? '' : ' · placeholder');
-  }
   function renderDate(today) {
     const d = keyToDate(day), isToday = day === today;
-    setH($('fd-dl'), '<small>' + (isToday ? 'Today' : DOW[d.getDay()]) + '</small>' + DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()]);
+    $('fd-dl').textContent = (isToday ? 'Today, ' : '') + DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()];
     $('fd-next').disabled = day >= today;
-    $('fd-logh').textContent = isToday ? 'Today\'s log' : 'Log, ' + DOW[d.getDay()] + ' ' + d.getDate() + ' ' + MON[d.getMonth()];
+    $('fd-logh').textContent = isToday ? 'Today\'s log' : 'Log';
   }
   function renderDayType(T) {
     const on = T.drinking;
     $('fd-dry').setAttribute('aria-pressed', String(!on));
     $('fd-drink').setAttribute('aria-pressed', String(on));
-    $('fd-dtnote').textContent = on ? T.reserve + ' kcal held back · fat ' + T.fat + ' g · carbs ' + T.carb + ' g' : '';
-  }
-  function renderHeadline(T, t) {
-    const left = T.kcal - t.kcal;
-    let state = 'under', lab = 'Calories remaining', big, cap;
-    if (left < 0) {
-      state = 'over'; lab = 'Over target';
-      big = '+' + r0(-left);
-      cap = fmtK(t.kcal) + ' eaten against a ' + fmtK(T.kcal) + ' kcal target.';
-    } else if (left <= T.kcal * 0.06) {
-      state = 'close';
-      big = r0(left);
-      cap = 'On target: ' + fmtK(t.kcal) + ' of ' + fmtK(T.kcal) + ' kcal logged.';
-    } else {
-      big = r0(left);
-      cap = fmtK(t.kcal) + ' of ' + fmtK(T.kcal) + ' kcal logged.';
-    }
-    $('fd-head').dataset.state = state;
-    $('fd-hl').textContent = lab;
-    $('fd-hb').textContent = big;
-    $('fd-hc').textContent = cap;
-    $('fd-hadj').textContent = carryText(T);
   }
   const fmtK = (n) => Math.round(n).toLocaleString('en-GB');
-  /* the headline's carry line, in plain words; empty when the target isn't moved and no day was counted as on target */
-  function carryText(T) {
-    const part = T.partial ? T.partial + (T.partial === 1 ? ' day' : ' days') + ' this week counted as on target (under half logged).' : '';
-    if (!T.adj) return part;
-    let s = 'Target ' + fmtK(T.kcal) + ': ' + fmtK(Math.abs(T.adj)) + (T.adj < 0 ? ' less' : ' more') + ', carried from earlier this week.';
-    if (T.floored) s += T.floorBy === 'bmr' ? ' Held at your BMR (' + fmtK(T.bmr) + '): a target set from your logged maintenance never goes below it.' : ' Held at the lowest target that still fits your protein and fat.';
-    else if (T.limited) {
-      const bal = fmtK(Math.abs(T.carry)) + ' kcal ' + (T.carry < 0 ? 'over' : 'under');
-      s += ' Limited to ' + CARRY_MAX + ' a day: the week is ' + bal + ' so far, ' +
-        (T.daysLeft > 1 ? 'and the rest carries to the later days.' : 'and the rest drops when the week resets on Monday.');
-    }
-    return part ? s + ' ' + part : s;
+  function renderHeadline(T, t) {
+    const left = T.kcal - t.kcal;
+    $('fd-head').dataset.state = left < 0 ? 'over' : left <= T.kcal * 0.06 ? 'close' : 'under';
+    $('fd-hb').textContent = fmtK(Math.abs(left));
+    $('fd-hl').textContent = left < 0 ? 'kcal over' : 'kcal left';
+    $('fd-hc').textContent = 'of ' + fmtK(T.kcal) + ' kcal' + (T.adj ? ' · ' + (T.adj > 0 ? '+' : '−') + fmtK(Math.abs(T.adj)) + ' carried' : '');
   }
   /* isLimit flips the meaning: a ceiling you stay under, not a total you chase */
   function gauge(name, val, target, unit, isLimit) {
     const pct = target > 0 ? (val / target) * 100 : 0;
     const over = val > target * 1.02;
     const close = !over && pct >= 92;
-    const state = over ? 'over' : close ? 'close' : 'under';
-    const c = isLimit ? (over ? 'var(--red)' : close ? 'var(--fd-warn)' : 'var(--fd-good)')
-      : (over ? 'var(--red)' : close ? 'var(--fd-good)' : 'var(--ink)');
-    const left = target - val;
-    const foot = over ? '<b>' + r0(-left) + ' ' + unit + '</b> over' : '<b>' + r0(left) + ' ' + unit + '</b> ' + (isLimit ? 'under the cap' : 'to go');
-    return '<div class="fd-g' + (isLimit ? ' fd-lim' : '') + '" data-state="' + state + '"><div class="fd-gt"><span class="fd-gn">' + name + (isLimit ? ' <small>cap</small>' : '') + '</span>' +
+    const c = over ? 'var(--red)' : isLimit ? (close ? 'var(--fd-warn)' : 'var(--fd-good)') : close ? 'var(--fd-good)' : 'var(--ink)';
+    return '<div class="fd-g" data-state="' + (over ? 'over' : close ? 'close' : 'under') + '"><div class="fd-gt"><span>' + name + '</span>' +
       '<span class="fd-gf">' + r1(val) + '<span class="of"> / ' + r0(target) + ' ' + unit + '</span></span></div>' +
-      '<div class="fd-track"><div class="fd-fill" style="--pct:' + Math.min(100, pct).toFixed(1) + '%;--c:' + c + '"></div></div>' +
-      '<div class="fd-gfoot"><span>' + foot + '</span><span>' + Math.round(pct) + '%</span></div></div>';
+      '<div class="fd-track"><div class="fd-fill" style="--pct:' + Math.min(100, pct).toFixed(1) + '%;--c:' + c + '"></div></div></div>';
   }
   function renderGauges(T, t) {
     $('fd-gauges').innerHTML =
-      gauge('Calories', t.kcal, T.kcal, 'kcal') +
       gauge('Protein', t.p, T.prot, 'g') +
       gauge('Carbs', t.c, T.carb, 'g') +
       gauge('Fat', t.f, T.fat, 'g') +
-      gauge('Sugar', t.s, T.sugar, 'g', true);
+      gauge('Sugar cap', t.s, T.sugar, 'g', true);
   }
   function renderLog(t) {
     const list = entriesOf(day);
     $('fd-count').textContent = list.length ? list.length + ' item' + (list.length > 1 ? 's' : '') : '';
     const el = $('fd-log');
-    if (!list.length) setH(el, '<p class="fd-empty">Nothing logged for this day yet.</p>');
+    if (!list.length) setH(el, '<p class="fd-empty">Nothing logged yet.</p>');
     else {
       setH(el, list.map((e, i) => '<div class="fd-entry"><div class="fd-grow"><div class="fd-en">' + esc(e.name) + '</div><div class="fd-qt">' + (e.qty ? esc(e.qty) : 'manual entry') + '</div></div>' +
         '<div class="fd-mac"><b>' + r0(num(e.kcal)) + '</b>P ' + r1(num(e.p)) + ' · C ' + r1(num(e.c)) + ' · F ' + r1(num(e.f)) + '<br>sugar ' + r1(num(e.s)) + ' g</div>' +
@@ -510,31 +468,22 @@
     const gap = t.kcal - (t.p * 4 + t.c * 4 + t.f * 9);
     const un = $('fd-un');
     un.hidden = gap < 80;
-    setH(un, gap >= 80 ? '<b>' + r0(gap) + ' kcal</b> of this day\'s total sits outside protein, carbs and fat: that is what alcohol contributes. It counts against your calories but does nothing for training.' : '');
+    un.textContent = gap >= 80 ? r0(gap) + ' kcal outside protein, carbs and fat' : '';
   }
-  const PART_TXT = 'counted as on target: under half logged';
   function renderWeek(today) {
     const cells = [];
-    const pf = normProfile(profileFile());
-    let flagged = 0;
     week(day).forEach((row) => {
       const k = row.key, d = keyToDate(k), T = shown(k);
-      // a finished day with something logged but under half of base counted as on target in the carry: flag it
-      const part = k < today && isPartial(pf, k);
-      if (part) flagged++;
       const ratio = row.kcal / T.kcal;
       const max = Math.max(1.35, ratio);
       const h = Math.min(100, (ratio / max) * 100);
       const line = (1 / max) * 100;
       const c = row.kcal === 0 ? 'var(--line)' : ratio > 1.02 ? 'var(--red)' : ratio >= 0.92 ? 'var(--fd-good)' : 'var(--ink)';
       cells.push('<div class="fd-day"' + (k === today ? ' data-today="1"' : '') + (k === day ? ' data-cur="1"' : '') + '><div class="fd-dv">' + (row.kcal ? r0(row.kcal) : '–') + '</div>' +
-        '<div class="fd-wbar" title="' + k + ': ' + r0(row.kcal) + ' kcal of ' + T.kcal + (part ? ' · ' + PART_TXT : '') + '"><u style="--target:' + line.toFixed(1) + '%"></u><i style="--h:' + h.toFixed(1) + '%;--c:' + c + '"></i></div>' +
-        '<div class="fd-dlb">' + DOW[d.getDay()].slice(0, 2) + (part ? '<span class="fd-part" title="' + PART_TXT + '" aria-label="' + PART_TXT + '">½</span>' : '') + '</div></div>');
+        '<div class="fd-wbar" title="' + k + ': ' + r0(row.kcal) + ' kcal of ' + T.kcal + '"><u style="--target:' + line.toFixed(1) + '%"></u><i style="--h:' + h.toFixed(1) + '%;--c:' + c + '"></i></div>' +
+        '<div class="fd-dlb">' + DOW[d.getDay()].slice(0, 2) + '</div></div>');
     });
     setH($('fd-week'), cells.join(''));
-    const wn = $('fd-wnote');
-    wn.hidden = !flagged;
-    wn.textContent = flagged ? '½ = ' + PART_TXT + '.' : '';
   }
   /* which maintenance the readout shows: measured (in use), the formula, or on its way back to the formula after
      measured weeks (not ready this week, so it steps back by at most MAINT_STEP a week) */
@@ -545,65 +494,6 @@
   function renderReadout(T) {
     setH($('fd-readout'), [['BMR', T.bmr + ' kcal'], [maintLabel(T.maint), T.tdee + ' kcal'], ['Base', T.base + ' kcal'], ['Target', T.kcal + ' kcal'], ['Protein', T.prot + ' g'], ['Carbs', T.carb + ' g'], ['Fat', T.fat + ' g'], ['Sugar cap', T.sugar + ' g'], ['Fibre aim', T.fibre + ' g']]
       .map((x) => '<div><b>' + esc(x[1]) + '</b><span>' + esc(x[0]) + '</span></div>').join(''));
-    const p = normProfile(profileFile());
-    // the plan's gap is on base: the week's carry-over moves single days, not the week
-    const rate = p.goal < 0 ? (T.tdee - T.base) * 7 / KCAL_PER_KG : (T.base - T.tdee) * 7 / KCAL_PER_KG;
-    const dir = p.goal < 0 ? 'loss' : 'gain';
-    setH($('fd-math'), p.goal === 0
-      ? 'Eating at maintenance: ' + T.tdee + ' kcal. Weight should hold steady.'
-      : 'A ' + Math.abs(T.tdee - T.base) + ' kcal daily gap projects to roughly <b>' + r1(Math.abs(rate)) + ' kg of ' + dir + ' a week</b>. Weigh in at the same time each morning and judge it on the weekly average, not one reading.');
-    const fatG = Math.round(p.drinkFat * p.weight), dryFatG = Math.round(p.fat * p.weight);
-    setH($('fd-drinknote'), 'Mark a day <b>Drinking</b> and ' + Math.round(p.drinkKcal) + ' kcal are held back before carbohydrate takes the remainder, with fat dropping from ' + dryFatG + ' g to ' + fatG + ' g. Alcohol is neither protein, carbohydrate nor fat, so its calories come out of no macro: leave them in and the carb target keeps its old figure while quietly becoming unreachable. <b>Log the drink as an entry as normal</b>; this reserves the room, it does not record it.');
-  }
-  const pctTxt = (x) => Math.round(x * 100) + '%';
-  /* the note under the readout: which maintenance is used and why; every figure from T.maint (escaped) */
-  function maintText(T) {
-    const M = T.maint, p = normProfile(profileFile());
-    if (!M.adapt) {
-      return { main: 'Maintenance is the formula\'s ' + fmtK(M.formula) + ' (Mifflin-St Jeor × ' + p.act.toFixed(2) + '). Measured maintenance is off in the profile above.' };
-    }
-    if (!M.ready) {
-      const nd = M.need;
-      const plural = (n, one, many) => n + ' ' + (n === 1 ? one : many);
-      // the rule in words, from the constants
-      const wks = MAINT_MIN_DAYS % 7 ? MAINT_MIN_DAYS + ' days' : MAINT_MIN_DAYS / 7 + ' weeks';
-      const share = Number.isInteger(MAINT_FOOD_SHARE * 4) ? MAINT_FOOD_SHARE * 4 + ' days in 4' : pctTxt(MAINT_FOOD_SHARE) + ' of days';
-      const wr = MAINT_WEIGHINS / MAINT_MIN_DAYS;
-      const wtxt = wr >= 0.4 && wr <= 0.6 ? 'a weigh-in on about half the days' : MAINT_WEIGHINS + ' weigh-ins in ' + MAINT_MIN_DAYS + ' days';
-      let s = 'Maintenance is the formula\'s ' + fmtK(M.formula) + ' until there\'s enough of your own data. It needs at least ' + wks +
-        ' of it: food fully logged on ' + share + ', and ' + wtxt + ', including ' + MAINT_END_WEIGHINS + ' in the first and the last week. ';
-      // the counts run to last Sunday; with a full window the needs are final, before that only the rule is
-      if (M.days >= MAINT_WINDOW) {
-        s += 'In the ' + M.days + ' days to last Sunday: ' + plural(M.foodDays, 'complete food day', 'complete food days') + ' (' + nd.foodDays + ' needed) and ' +
-          plural(M.weighIns, 'weigh-in', 'weigh-ins') + ' (' + nd.weighIns + ' needed), ' + M.firstWeek + ' in the first week and ' + M.lastWeek + ' in the last.';
-      } else {
-        s += 'So far, up to last Sunday: ' + plural(M.foodDays, 'complete food day', 'complete food days') + ' and ' + plural(M.weighIns, 'weigh-in', 'weigh-ins') +
-          ' over ' + plural(M.days, 'day', 'days') + (M.days >= MAINT_MIN_DAYS ? ' (' + M.firstWeek + ' in the first week, ' + M.lastWeek + ' in the last)' : '') + '.';
-      }
-      s += ' It updates each Monday. Log food on most days and weigh in each morning.';
-      if (M.used !== M.formula) s += ' This week it is still ' + fmtK(M.used) + ', moving back to the formula by at most ' + MAINT_STEP + ' kcal a week.';
-      if (T.atBmr) s += ' Base held at your BMR (' + fmtK(T.bmr) + ') while it does.';
-      return { main: s };
-    }
-    const r = M.rateKgWk;
-    const wt = Math.abs(r) < 0.005 ? 'weight steady' : 'weight ' + (r < 0 ? 'down ' : 'up ') + Math.abs(r).toFixed(2) + ' kg a week';
-    let s = 'Maintenance ' + fmtK(M.used) + ': measured ' + fmtK(round10(M.measured)) + (M.range != null ? ' ± ' + fmtK(M.range) : '') +
-      ' from your log (' + M.foodDays + ' complete food days averaging ' + fmtK(M.intake) + ' kcal; ' + wt + ' over ' + M.spanDays + ' days, ' +
-      M.weighIns + ' weigh-ins), ' + Math.round(M.blend * 100) + '% measured, ' + (100 - Math.round(M.blend * 100)) + '% formula (' + fmtK(M.formula) + '). It updates each Monday.';
-    if (M.stepped) s += ' Moved the most it can in a week (' + MAINT_STEP + ' kcal).';
-    if (M.bounded) s += ' Held between ' + pctTxt(MAINT_LO) + ' and ' + pctTxt(MAINT_HI) + ' of the formula.';
-    if (M.guard) s += ' The scale may be under-reading fat loss (waist holding or shrinking while weight is flat), so maintenance isn\'t lowered this week.';
-    if (T.atBmr) s += ' Base held at your BMR (' + fmtK(T.bmr) + '): a target set from your logged maintenance never goes below it.';
-    return { main: s, sub: 'In a recomp the scale understates fat loss, so this figure can read low. If your waist is shrinking while weight holds steady, trust the waist.' };
-  }
-  function renderMaint(T) {
-    const m = maintText(T);
-    setH($('fd-maint'), '<p class="fd-note">' + esc(m.main) + '</p>' + (m.sub ? '<p class="fd-src">' + esc(m.sub) + '</p>' : ''));
-    // the foot follows the switch: with formula only, it doesn't say maintenance is measured
-    $('fd-foot').textContent = (T.maint.adapt
-      ? 'Maintenance is measured from your logged food and weight trend once there\'s enough (at least ' + MAINT_MIN_DAYS + ' days), and is Mifflin-St Jeor BMR × activity until then; the target is maintenance adjusted for goal.'
-      : 'Mifflin-St Jeor BMR × activity, adjusted for goal (measured maintenance is off).') +
-      ' Protein and fat set per kg bodyweight; carbs take the remainder. Calories over or under on earlier days of the week (Monday to Sunday) move the rest of the week\'s targets, at most ' + CARRY_MAX + ' kcal a day. Estimates, not medical advice.';
   }
   function renderRecent() {
     const items = itemsOf('foods/recent.json').slice(0, 6);
@@ -618,6 +508,8 @@
     customFoods().forEach((f) => { if (f.cui && !CUISINES.includes(f.cui) && !out.includes(f.cui)) out.push(f.cui); });
     return out;
   }
+  /* a chip to the middle of its own row, moving nothing else */
+  function centre(box, on) { const a = on.getBoundingClientRect(), b = box.getBoundingClientRect(); box.scrollLeft += a.left + a.width / 2 - b.left - b.width / 2; }
   /* sync: called because the food files changed, not by a tap, so the rows and the page stay where they're scrolled */
   function renderCuisines(sync) {
     const box = $('fd-cuis');
@@ -627,7 +519,7 @@
     const sep = '<span class="fd-sep"></span>';
     setH(box, (own.length ? own.map(chip).join('') + sep : '') + CUISINES.map((c) => chip(c) + (GROUP_BREAK.includes(c) ? sep : '')).join(''));
     const on = box.querySelector('.fd-chip[aria-pressed="true"]');
-    if (on && !sync) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+    if (on && !sync) centre(box, on);
     renderGroups(sync);
   }
   /* the chosen cuisine's groups (Chains: brands), the user's own foods first, in order of first appearance */
@@ -646,7 +538,7 @@
       gs.map((g) => '<button type="button" class="fd-chip" data-g="' + esc(g) + '" aria-pressed="' + (g === group) + '">' + esc(g) + '</button>').join('') : '');
     if (sync) return;
     const on = box.querySelector('.fd-chip[aria-pressed="true"]');
-    if (on && group != null) { try { on.scrollIntoView({ block: 'nearest', inline: 'center' }); } catch (e) {} }
+    if (on && group != null) centre(box, on);
     else box.scrollLeft = 0;
   }
   /* the unit of an "ea" row's serving weight. The food table doesn't record it, so this guesses: ml for the Drinks,
@@ -682,9 +574,6 @@
   }
   function renderResults(q) {
     const el = $('fd-results');
-    $('fd-catnote').innerHTML = cuisine === 'Chains'
-      ? '<p class="fd-note">Each chain\'s own published figures where it publishes them. Tap an item to see its source. Recipes and portions change, so the label in the store wins.</p>'
-      : '';
     q = String(q || '').trim();
     if (!normJoin(q) && !cuisine) { setH(el, ''); el.hidden = true; return; }
     el.hidden = false;
@@ -694,10 +583,10 @@
     let more = '';
     if (normJoin(q)) hits = search(hits, q).slice(0, SEARCH_MAX);
     else if (group == null && hits.length > BROWSE_MAX) {
-      more = '<p class="fd-more" role="status">Showing ' + BROWSE_MAX + ' of ' + hits.length + '. Pick a chip or search.</p>';
+      more = '<p class="fd-more" role="status">' + BROWSE_MAX + ' of ' + hits.length + '</p>';
       hits = hits.slice(0, BROWSE_MAX);
     }
-    if (!hits.length) { setH(el, '<p class="fd-none">No match: use "Enter manually".</p>'); return; }
+    if (!hits.length) { setH(el, '<p class="fd-none">No match.</p>'); return; }
     const label = (f) => {
       if (!cuisine) return f.cui ? f.cui + (f.grp ? ' · ' + f.grp : '') : 'My foods';
       return group == null ? f.grp || '' : '';
@@ -711,26 +600,12 @@
   const isLib = (f) => String(f.id).startsWith('L');
   const noSugar = (f) => isLib(f) && f.s == null; // a library row whose source publishes no sugar
   const httpsUrl = (u) => typeof u === 'string' && u.startsWith('https://') ? u : null;
-  const stop = (t) => { t = String(t).trim(); return /[.!?]$/.test(t) ? t : t + '.'; }; // a note ends with a full stop
   /* the small line under the preview: where the figures come from */
   function sourceLine(f) {
-    const parts = [];
-    if (!isLib(f)) parts.push('Your own figures (My foods).');
-    else if (!f.src) parts.push('Old Macro Ledger figure: source not recorded, treat as an estimate.');
-    else {
-      const s = Array.isArray(FOOD_SRC[f.src]) ? FOOD_SRC[f.src] : null;
-      if (!s) parts.push('Source not recorded.');
-      else {
-        const url = httpsUrl(s[1]);
-        const lab = url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + esc(s[0]) + '</a>' : esc(s[0]);
-        const meta = [s[2], s[4] ? 'read ' + s[4] : null].filter((x) => x != null && x !== '').map(esc).join(', ');
-        parts.push('Source: ' + lab + (meta ? ' (' + meta + ')' : '') + '.');
-      }
-      if (f.est) parts.push(f.how ? 'Estimate: ' + esc(stop(f.how)) : 'Estimate.');
-    }
-    if (f.how && (!f.est || !f.src)) parts.push((f.est ? 'Estimate: ' : 'Note: ') + esc(stop(f.how)));
-    if (noSugar(f)) parts.push('No sugar figure.');
-    return parts.join(' ');
+    const s = isLib(f) && f.src && !f.est && Array.isArray(FOOD_SRC[f.src]) ? FOOD_SRC[f.src] : null, url = s && httpsUrl(s[1]);
+    const lab = s && '<span title="' + esc(s[0]) + '">' + esc(String(s[0]).split(/[,;:]| \(/)[0]) + '</span>'; // the publisher, without the table and page
+    const from = s ? 'Source: ' + (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer">' + lab + '</a>' : lab) : isLib(f) ? 'Estimate' : 'Source: my foods';
+    return from + (noSugar(f) ? ' · No sugar figure.' : '');
   }
   function pick(id) {
     picked = allFoods().find((f) => String(f.id) === id) || null;
@@ -741,8 +616,7 @@
     const start = !ea && serve ? serve : basis;
     box.hidden = false;
     box.innerHTML = '<div class="fd-ph"><b>' + esc(f.name) + '</b><button type="button" class="fd-btn ghost" id="fd-pcancel">Cancel</button></div>' +
-      '<label class="f">Amount (' + (ea ? 'servings' : esc(f.unit)) + ')<input id="fd-pqty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(start) + '"></label>' +
-      '<div class="fd-pg"><span>' + (ea && serve ? 'One serving is about <b>' + esc(serve) + ' ' + su + '</b>' : !ea && serve ? 'A normal serve is about <b>' + esc(serve) + ' ' + esc(f.unit) + '</b>' : '') + '</span><span id="fd-pgrams"></span></div>' +
+      '<label class="f"><span class="fd-pg">Amount (' + (ea ? 'servings' : esc(f.unit)) + ')<span id="fd-pgrams"></span></span><input id="fd-pqty" type="number" inputmode="decimal" step="any" min="0" value="' + esc(start) + '"></label>' +
       '<div class="fd-prev" id="fd-pprev"></div>' +
       '<p class="fd-src">' + sourceLine(f) + '</p>' +
       '<button type="button" class="done fd-add" id="fd-padd">Add to log</button>';
@@ -751,12 +625,12 @@
       const n = parseFloat(qty.value) || 0, k = n / basis;
       $('fd-pprev').innerHTML = [['kcal', r0(num(f.kcal) * k)], ['P', r1(num(f.p) * k)], ['C', r1(num(f.c) * k)], ['F', r1(num(f.f) * k)], ['sugar', noSugar(f) ? '–' : r1(num(f.s) * k)]]
         .map((x) => '<div><b>' + x[1] + '</b><span>' + x[0] + '</span></div>').join('');
-      $('fd-pgrams').innerHTML = ea && serve ? '<b>' + r0(n * serve) + ' ' + su + '</b> total' : '';
+      $('fd-pgrams').textContent = ea && serve ? r0(n * serve) + ' ' + su : '';
     };
     qty.addEventListener('input', upd);
     upd();
     try { qty.focus({ preventScroll: true }); qty.select(); } catch (e) {}
-    try { box.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch (e) {}
+    P.reveal(box, 'nearest', true);
     $('fd-pcancel').addEventListener('click', () => { picked = null; box.hidden = true; });
     $('fd-padd').addEventListener('click', () => {
       const n = parseFloat(qty.value) || 0;
@@ -764,7 +638,7 @@
       const k = n / basis;
       addEntry({
         name: f.name,
-        qty: ea ? r1(n) + ' × serving' + (serve ? ' · ' + r0(n * serve) + ' ' + su : '') : r1(n) + ' ' + f.unit,
+        qty: ea ? r2(n) + ' × serving' + (serve ? ' · ' + r0(n * serve) + ' ' + su : '') : r1(n) + ' ' + f.unit,
         kcal: num(f.kcal) * k, p: num(f.p) * k, c: num(f.c) * k, f: num(f.f) * k, s: num(f.s) * k, // no sugar figure → 0
       });
       P.toast('Added ' + f.name + '.');
@@ -903,7 +777,7 @@
       '<label><input type="checkbox" id="fd-mlc"' + (B.custom.length ? ' checked' : ' disabled') + '> Custom foods</label>' +
       '<label><input type="checkbox" id="fd-mld"' + (B.drink.length ? ' checked' : ' disabled') + '> Drinking marks</label>' +
       '</fieldset>' +
-      '<div class="set-btns"><button type="button" class="done" id="fd-mlgo">Import</button><button type="button" class="nb" id="fd-mlx">Cancel</button></div>' +
+      '<div class="btns"><button type="button" class="done" id="fd-mlgo">Import</button><button type="button" class="nb" id="fd-mlx">Cancel</button></div>' +
       '<p class="fd-mlstat" id="fd-mlstat" role="status"></p>';
     box.hidden = false;
     $('fd-mlgo').addEventListener('click', runImport);
@@ -998,40 +872,37 @@
   function mount(el) {
     root = el;
     el.innerHTML =
-      '<div class="band top fd-top"><div class="in fd-in">' +
+      '<div class="page">' +
       '<div class="fd-date"><button type="button" class="fd-nav" id="fd-prev" aria-label="Previous day">‹</button><p class="fd-dl" id="fd-dl" aria-live="polite"></p><button type="button" class="fd-nav" id="fd-next" aria-label="Next day">›</button></div>' +
-      '<div class="fd-dt" role="group" aria-label="Day type"><button type="button" id="fd-dry" aria-pressed="true">Dry</button><button type="button" id="fd-drink" aria-pressed="false">Drinking</button><span id="fd-dtnote"></span></div>' +
-      '<section class="fd-head" id="fd-head" data-state="under" aria-live="polite"><p class="fd-hl" id="fd-hl">Calories remaining</p><p class="fd-big" id="fd-hb">0</p><p class="fd-hc" id="fd-hc"></p><p class="fd-hadj" id="fd-hadj"></p></section>' +
-      '<p class="fd-pline" id="fd-pline"></p>' +
-      '</div></div>' +
-      '<div class="band fd-body"><div class="in fd-in">' +
-      '<section class="fd-card fd-start" id="fd-start" hidden><h3>Start here</h3><p>Every target on this tab is a placeholder (75 kg, 175 cm, 30 years) until you enter your own weight, height, age and goal. They\'re saved to your private data repo with the rest of your log.</p><button type="button" class="done" id="fd-setupbtn">Set my stats</button></section>' +
-      '<section class="fd-gauges" id="fd-gauges" aria-label="Today against targets"></section>' +
-      '<section class="fd-card"><h3>Log food</h3>' +
-      '<div class="fd-tabs" role="tablist"><button type="button" role="tab" id="fd-tablib" aria-selected="true">Search foods</button><button type="button" role="tab" id="fd-tabman" aria-selected="false">Enter manually</button></div>' +
+      '<section class="card"><div class="fd-hrow"><div class="fd-head" id="fd-head" data-state="under" aria-live="polite"><p><b class="fd-big" id="fd-hb">0</b> <span id="fd-hl">kcal left</span></p><p class="mut" id="fd-hc"></p></div>' +
+      '<div class="seg fd-dt" role="group" aria-label="Day type"><button type="button" id="fd-dry" aria-pressed="true"><span>Dry</span></button><button type="button" id="fd-drink" aria-pressed="false"><span>Drinking</span></button></div></div>' +
+      '<div class="fd-gauges" id="fd-gauges" role="group" aria-label="Today against targets"></div></section>' +
+      '<section class="card" id="fd-start" hidden><p>These targets are placeholders.</p><button type="button" class="done" id="fd-setupbtn">Set my stats</button></section>' +
+      '<section class="card"><div class="card-h"><h3>Log food</h3></div>' +
+      '<div class="seg" role="tablist"><button type="button" role="tab" id="fd-tablib" aria-selected="true"><span>Search</span></button><button type="button" role="tab" id="fd-tabman" aria-selected="false"><span>Manual</span></button></div>' +
       '<div id="fd-panelib" class="fd-pane">' +
-      '<input type="search" id="fd-search" class="fd-in-search" placeholder="Search pho, katsu, dumplings, oats…" autocomplete="off" aria-label="Search foods">' +
-      '<div id="fd-recentw" hidden><p class="fd-lab">Recent</p><div class="fd-chips" id="fd-recent"></div></div>' +
-      '<div><p class="fd-lab">Browse: kitchens · takeaway &amp; drinks · ingredients</p><div class="fd-chips fd-scroller" id="fd-cuis"></div><div class="fd-chips fd-scroller fd-grps" id="fd-grps" role="group" hidden></div></div>' +
-      '<div id="fd-catnote"></div><div class="fd-results" id="fd-results" hidden></div><div class="fd-picked" id="fd-picked" hidden></div>' +
+      '<input type="search" id="fd-search" class="fd-in-search" placeholder="Search foods" autocomplete="off" aria-label="Search foods">' +
+      '<div id="fd-recentw" hidden><p class="fd-lab">Recent</p><div class="fd-chips fd-scroller" id="fd-recent"></div></div>' +
+      '<div><p class="fd-lab">Browse</p><div class="fd-chips fd-scroller" id="fd-cuis"></div><div class="fd-chips fd-scroller fd-grps" id="fd-grps" role="group" hidden></div></div>' +
+      '<div class="fd-results" id="fd-results" hidden></div><div class="fd-picked" id="fd-picked" hidden></div>' +
       '</div>' +
       '<div id="fd-paneman" class="fd-pane" hidden>' +
-      '<label class="f">What was it<input id="fd-cname" maxlength="120" placeholder="e.g. Thai green curry, takeaway"></label>' +
+      '<label class="f">Name<input id="fd-cname" maxlength="120"></label>' +
       '<div class="fd-grid5">' +
-      '<label class="f">Kcal<input id="fd-ckcal" type="number" inputmode="numeric" min="0"></label>' +
+      '<label class="f">Kcal<input id="fd-ckcal" type="number" inputmode="numeric" min="0" placeholder="auto"></label>' +
       '<label class="f">Protein<input id="fd-cp" type="number" inputmode="decimal" min="0"></label>' +
       '<label class="f">Carbs<input id="fd-cc" type="number" inputmode="decimal" min="0"></label>' +
       '<label class="f">Fat<input id="fd-cf" type="number" inputmode="decimal" min="0"></label>' +
       '<label class="f">Sugar<input id="fd-cs" type="number" inputmode="decimal" min="0"></label>' +
       '</div>' +
-      '<label class="fd-check"><input type="checkbox" id="fd-csave"> Save to my foods for next time</label>' +
+      '<label class="fd-check"><input type="checkbox" id="fd-csave"> Save to my foods</label>' +
       '<button type="button" class="done fd-add" id="fd-cadd">Add to log</button><p class="fd-cmsg" id="fd-cmsg" role="status"></p>' +
-      '<p class="fd-note">Leave kcal blank and it fills itself in from the macros (4/4/9).</p>' +
       '</div></section>' +
-      '<section class="fd-card"><div class="fd-hrow"><h3 id="fd-logh">Today\'s log</h3><span class="fd-lab" id="fd-count"></span></div>' +
-      '<div id="fd-log"></div><div class="fd-totals" id="fd-totals"></div><p class="fd-note warn" id="fd-un" hidden></p></section>' +
-      '<section class="fd-card"><div class="fd-hrow"><h3>Last 7 days</h3><span class="fd-lab">Line = target</span></div><div class="fd-week" id="fd-week"></div><p class="fd-note" id="fd-wnote" hidden></p></section>' +
-      '<details class="fd-det" id="fd-setup"><summary>Body, activity &amp; targets</summary><div class="fd-dbody">' +
+      '<section class="card"><div class="card-h"><h3 id="fd-logh">Today\'s log</h3><span class="mut" id="fd-count"></span></div>' +
+      '<div id="fd-log"></div><div class="fd-totals" id="fd-totals"></div><p class="mut" id="fd-un" hidden></p></section>' +
+      '<section class="card"><div class="card-h"><h3>Last 7 days</h3></div><div class="fd-week" id="fd-week"></div></section>' +
+      '<details class="card fold" id="fd-setup"><summary>Body, activity &amp; targets</summary><div class="fd-dbody">' +
+      '<div class="fd-readout" id="fd-readout"></div>' +
       '<div class="fd-grid2">' +
       '<label class="f">Weight (kg)<input id="fd-pw" type="number" inputmode="decimal" step="0.1"></label>' +
       '<label class="f">Height (cm)<input id="fd-ph" type="number" inputmode="numeric"></label>' +
@@ -1039,7 +910,7 @@
       '<label class="f">Sex<select id="fd-psex">' + opt('male', 'Male') + opt('female', 'Female') + '</select></label>' +
       '</div>' +
       '<label class="f">Weekly activity<select id="fd-pact">' + opt('1.30', 'Desk job, little walking, 0–2 sessions') + opt('1.40', 'Desk job + 3–4 hard sessions') + opt('1.50', 'Active job, or 5–6 sessions') + opt('1.65', 'Physical job + daily training') + '</select></label>' +
-      '<label class="f">Maintenance<select id="fd-padapt">' + opt('1', 'Measured from my log (once there\'s enough)') + opt('0', 'Formula only') + '</select></label>' +
+      '<label class="f">Maintenance<select id="fd-padapt">' + opt('1', 'Measured from my log') + opt('0', 'Formula only') + '</select></label>' +
       '<label class="f">Goal<select id="fd-pgoal">' + opt('-25', 'Aggressive fat loss (−25%)') + opt('-20', 'Fat loss (−20%)') + opt('-10', 'Slow fat loss (−10%)') + opt('0', 'Maintain') + opt('10', 'Lean gain (+10%)') + '</select></label>' +
       '<div class="fd-grid2">' +
       '<label class="f">Protein g/kg<input id="fd-pprot" type="number" inputmode="decimal" step="0.1"></label>' +
@@ -1048,22 +919,14 @@
       '<label class="f">Fat g/kg, drinking days<input id="fd-pdf" type="number" inputmode="decimal" step="0.01"></label>' +
       '</div>' +
       '<p class="fd-cmsg" id="fd-pmsg" role="status"></p>' +
-      '<p class="fd-note" id="fd-drinknote"></p>' +
-      '<div class="fd-readout" id="fd-readout"></div>' +
-      '<div class="fd-maint" id="fd-maint"></div>' +
-      '<p class="fd-note" id="fd-math"></p>' +
-      '<p class="fd-note warn"><b>About the sugar figure.</b> It counts <b>total</b> sugars: the sugar in fruit and milk as well as anything added. The 10%-of-calories cap it is measured against comes from the WHO guideline on <b>added</b> sugars, so fruit and milk push you toward a line they were never meant to count against. Read a day of whole fruit and yoghurt differently from the same number reached through soft drink. Whole foods use published composition data; restaurant dishes are estimated from what carries the sugar in them, because no chain publishes it.</p>' +
-      '<div class="fd-ml-box"><h4>Bring in Macro Ledger</h4>' +
-      '<p class="sub">Copies your Macro Ledger profile, food log, custom foods and drinking days into this app. Macro Ledger itself is not changed.</p>' +
-      '<div class="set-btns" id="fd-mlphonew" hidden><button type="button" class="nb" id="fd-mlphone">Read from this phone</button><span class="fd-lab">Macro Ledger has data in this browser</span></div>' +
-      '<label class="f">Or paste a backup (Macro Ledger → Backup &amp; data → Copy backup)<textarea id="fd-mlpaste" rows="3" spellcheck="false" autocomplete="off"></textarea></label>' +
-      '<div class="set-btns"><button type="button" class="nb" id="fd-mlread">Read backup</button></div>' +
+      '<h4>Bring in Macro Ledger</h4>' +
+      '<div class="btns" id="fd-mlphonew" hidden><button type="button" class="nb" id="fd-mlphone">Read from this phone</button></div>' +
+      '<label class="f">Paste a backup<textarea id="fd-mlpaste" rows="3" spellcheck="false" autocomplete="off"></textarea></label>' +
+      '<div class="btns"><button type="button" class="nb" id="fd-mlread">Read backup</button></div>' +
       '<p class="fd-cmsg" id="fd-mlmsg" role="status"></p>' +
       '<div id="fd-mlprev" class="fd-mlprev" hidden></div>' +
-      '</div>' +
       '</div></details>' +
-      '<p class="fd-foot" id="fd-foot"></p>' +
-      '</div></div>';
+      '</div>';
 
     $('fd-prev').addEventListener('click', () => goDay(shiftDay(day, -1)));
     $('fd-next').addEventListener('click', () => { if (day < P.dayKey()) goDay(shiftDay(day, 1)); });
@@ -1100,7 +963,7 @@
     Object.keys(FIELDS).forEach((id) => $(id).addEventListener('change', () => onProfileChange(id)));
     $('fd-setupbtn').addEventListener('click', () => {
       const d = $('fd-setup'); d.open = true;
-      try { d.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+      P.reveal(d, 'start', true);
       $('fd-pw').focus({ preventScroll: true });
     });
     $('fd-mlread').addEventListener('click', () => readBackup($('fd-mlpaste').value));
@@ -1125,10 +988,11 @@
     mount: mount,
     show(el, args) {
       const k = args && args.path && args.path[0];
-      const today = P.dayKey();
+      const today = P.dayKey(), was = day;
       day = k && KEY_RE.test(k) && !isNaN(keyToDate(k).getTime()) ? (k > today ? today : k) : today;
       if (k && k !== day) P.go(day === today ? '#/food' : '#/food/' + day, { replace: true });
       render();
+      return day !== was ? () => P.scrollTop() : undefined; // another day: start at its top
     },
   });
 

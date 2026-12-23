@@ -1,6 +1,6 @@
 /* Today: the next session, last night's sleep (which decides the short day), the morning routine,
    food left today and bodyweight. Writes only its own keys of today's day file
-   (days/YYYY-MM/YYYY-MM-DD.json: sleep {h, wakes}, morning [names], bw, waist); Food writes the same file. */
+   (days/YYYY-MM/YYYY-MM-DD.json: sleep {h, wakes}, morning [names], bw); Food writes the same file. */
 (function () {
   'use strict';
   const P = window.P;
@@ -52,7 +52,7 @@
     const el = $('td-next');
     const b = P.program.block;
     if (!b) {
-      setH(el, P.noProgram('td-nm'));
+      setH(el, P.noProgram('mut'));
       $('td-short').hidden = true;
       return;
     }
@@ -67,26 +67,12 @@
     const done = doneThisWeek(b, wk);
     const day = P.program.days(wk)[q.indexOf(s.id)] || '';
     const route = '#/train/' + encodeURIComponent(s.id) + '?w=' + wk;
+    const meta = [s.tag, short ? '~30 min' : s.time, short ? 'RIR 3' : w.h, done + ' of ' + total + ' this week'].filter(Boolean).join(' · ');
     setH(el,
-      '<div class="td-nx">' +
-      '<div class="td-pl bar"><a class="plate" href="' + route + '" aria-label="Open ' + esc(s.name) + '"><b>' + esc(s.name) + '</b><small>' + esc(s.tag) + '</small><i class="nx">' + esc(day ? day + ' · next up' : 'next up') + '</i></a></div>' +
-      '<div class="td-nt">' +
-      '<p class="bl">Next up</p>' +
-      '<h2>' + esc(s.name) + ': ' + esc(s.tag) + '</h2>' +
-      '<p class="td-nm">Week ' + wk + (w.t ? ' · ' + esc(w.t) : '') + ' · heavy lifts <b>' + esc(short ? 'RIR 3' : w.h || '') + '</b>, others <b>' + esc(w.r || '') + '</b></p>' +
-      '<p class="td-nm"><b>' + esc(short ? 'about 30 min' : s.time || '') + '</b> · ' + done + ' of ' + total + ' sessions done this week</p>' +
-      '<a class="done td-go" href="' + route + '">Start ' + esc(s.name) + '</a>' +
-      '</div></div>');
-    renderShort(b, s, short);
-  }
-  function renderShort(b, s, short) {
-    const el = $('td-short');
-    el.hidden = !short;
-    if (!short) { setH(el, ''); return; }
-    const lifts = (s.short || []).map((n) => { const e = (s.ex || []).find((x) => x.n === n); return e ? e.name + ' (' + n + ')' : n; });
-    const list = lifts.length > 1 ? lifts.slice(0, -1).join(', ') + ' and ' + lifts[lifts.length - 1] : lifts.join('');
-    const rule = b.prose && b.prose.badNights && Array.isArray(b.prose.badNights.rules) ? b.prose.badNights.rules[0] : '';
-    setH(el, '<b>Short day:</b> do ' + esc(list) + ', heavy lifts at RIR 3, about 30 minutes.' + (rule ? '<span>' + esc(rule) + '</span>' : ''));
+      '<div class="td-nx"><div><p class="mut">Next up' + (day ? ' · ' + esc(day) : '') + '</p><h2>' + esc(s.name) + '</h2></div>' +
+      '<a class="done td-go" href="' + route + '" aria-label="Start ' + esc(s.name) + '">Start</a></div>' +
+      '<p class="mut">' + esc(meta) + '</p>');
+    $('td-short').hidden = !short;
   }
 
   /* ---------------- last night ---------------- */
@@ -104,13 +90,10 @@
     if (!sleepTimer) wakes = s ? (isFinite(parseInt(s.wakes, 10)) ? Math.max(0, parseInt(s.wakes, 10)) : 0) : w ? w.wakes : 0;
     $('td-w').textContent = String(wakes);
     $('td-wm').disabled = wakes <= 0;
-    const wl = $('td-watch');
-    if (w) wl.textContent = 'From your watch: ' + fmt1(w.h) + ' h asleep, ' + w.wakes + (w.wakes === 1 ? ' wake-up' : ' wake-ups') + ' of ' + Math.round(P.health.WAKE_MIN_MS / 60000) + '+ min. Change it if it\'s wrong.';
-    else if (n && n.inBed != null) wl.textContent = 'Your watch has ' + fmt1(n.inBed) + ' h in bed but no sleep stages. Type your hours.';
-    else wl.textContent = '';
-    wl.hidden = !wl.textContent;
+    $('td-watch').hidden = !w;
     const last = P.health ? P.health.last() : null;
-    $('td-wlast').textContent = last ? 'Watch data from ' + watchTime(last) : 'No watch data yet. To set it up: Settings (the gear, top right) → Watch data.';
+    $('td-getw').textContent = last ? 'Watch ' + watchTime(last) : 'Get watch data';
+    $('td-getw').setAttribute('aria-label', 'Get watch data' + (last ? ', newest ' + watchTime(last) : ''));
   }
   function watchTime(t) {
     const hm = String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
@@ -151,38 +134,29 @@
   function renderMorning() {
     const b = P.program.block;
     const box = $('td-morn');
-    const M = b && Array.isArray(b.morning) ? b.morning : [];
+    /* an item on hold isn't listed or counted; each keeps its index in block.morning (timers, ticks) */
+    const M = (b && Array.isArray(b.morning) ? b.morning : []).map((m, i) => ({ m: m, i: i })).filter((x) => x.m && !x.m.hold);
+    if (tm.i >= 0 && !M.some((x) => x.i === tm.i)) stopTimer(); // put on hold while its timer ran
     box.hidden = !M.length;
     if (!M.length) return;
     const k = P.dayKey();
     if (roughDay !== k) { rough = false; roughDay = k; }
-    const mp = b.prose && b.prose.morning ? b.prose.morning : {};
-    const rules = Array.isArray(mp.rules) ? mp.rules : [];
     const d = dayFile(k);
     const done = new Set(d && Array.isArray(d.morning) ? d.morning.map(String) : []);
-    $('td-mt').textContent = 'Morning';
-    /* the page's sub, minus its sentences about the page's own layout ("…warm-up above") */
-    const sub = (String(mp.sub || '').match(/[^.]+(\.|$)/g) || []).map((x) => x.trim()).filter((x) => x && !/\babove\b|\bbelow\b|goes? here/i.test(x)).join(' ');
-    $('td-msub').textContent = (mp.title ? mp.title.replace(/^Every morning:\s*/i, '').replace(/^./, (c) => c.toUpperCase()) + '. ' : '') + sub;
     $('td-rough').setAttribute('aria-pressed', String(rough));
-    const rn = $('td-roughnote');
-    rn.hidden = !rough;
-    rn.textContent = rough ? (rules[0] || 'Roll, then one set of each.') : '';
-    const n = M.filter((m) => done.has(String(m.name))).length;
-    $('td-mcount').textContent = n + ' of ' + M.length + ' done';
-    setH($('td-ml'), M.map((m, i) => {
+    $('td-mcount').textContent = M.filter((x) => done.has(String(x.m.name))).length + ' of ' + M.length;
+    setH($('td-ml'), M.map(({ m, i }) => {
       const on = done.has(String(m.name));
       const h = holdOf(m), ds = doseText(m);
       return '<li class="td-mi' + (on ? ' on' : '') + '" data-i="' + i + '">' +
         '<button type="button" class="td-chk" data-i="' + i + '" aria-pressed="' + on + '"><span class="td-box" aria-hidden="true"></span>' +
-        '<span class="td-mn"><strong>' + esc(m.name) + '</strong>' + (m.target ? '<span class="tag n">' + esc(m.target) + '</span>' : '') +
+        '<span class="td-mn"><strong>' + esc(m.name) + '</strong>' +
         '<small>' + esc(ds.a) + (ds.b ? ', ' + esc(ds.b) : '') + '</small></span></button>' +
+        (m.how ? '<button type="button" class="td-info" data-i="' + i + '" aria-label="How to do ' + esc(m.name) + '">i</button>' : '') +
         (h ? '<button type="button" class="td-tm" data-i="' + i + '" aria-label="' + esc(h.secs + ' second timer' + (h.sides > 1 ? ', each side' : '') + ' for ' + m.name) + '">' + timerLabel(i, h) + '</button>' : '') +
-        (m.how ? '<details class="td-how"><summary>How to do it</summary><p>' + esc(m.how) + '</p></details>' : '') +
         '<p class="td-cue" id="td-cue-' + i + '" role="status"></p>' +
         '</li>';
     }).join(''));
-    setH($('td-pinch'), rules.filter((r) => /pinch|physio/i.test(r)).map(esc).join(' '));
     if (tm.i >= 0) tick();
   }
   function toggleMorning(i) {
@@ -197,8 +171,7 @@
     renderMorning();
   }
   function timerLabel(i, h) {
-    if (tm.i !== i) return h.secs + ' s' + (h.sides > 1 ? ', 2 sides' : ' timer');
-    return '';
+    return tm.i !== i ? h.secs + ' s' : '';
   }
   async function lockOn() {
     try { if (!tm.lock && navigator.wakeLock && document.visibilityState === 'visible') { tm.lock = await navigator.wakeLock.request('screen'); tm.lock.addEventListener('release', () => { tm.lock = null; }); } } catch (e) { tm.lock = null; }
@@ -237,7 +210,7 @@
       } else {
         buzz([300, 100, 300]);
         const i = tm.i;
-        if (cue) cue.textContent = 'Done. Tap the timer again for the next set.';
+        if (cue) cue.textContent = 'Done';
         stopTimer();
         setTimeout(() => { const c = $('td-cue-' + i); if (c && tm.i !== i) c.textContent = ''; }, 6000);
         return;
@@ -247,9 +220,9 @@
     const clock = Math.floor(l2 / 60) + ':' + String(l2 % 60).padStart(2, '0');
     if (btn) {
       btn.classList.add('run'); btn.classList.toggle('sw', tm.phase === 'switch');
-      btn.textContent = tm.phase === 'switch' ? 'Switch · ' + l2 : clock;
+      btn.textContent = tm.phase === 'switch' ? String(l2) : clock;
     }
-    if (cue) cue.textContent = tm.phase === 'switch' ? 'Switch sides.' : (tm.rounds > 1 ? 'Side ' + tm.round + ' of 2. Tap the timer to stop.' : 'Hold. Tap the timer to stop.');
+    if (cue) cue.textContent = tm.phase === 'switch' ? 'Switch sides' : tm.rounds > 1 ? 'Side ' + tm.round + ' of 2' : 'Hold';
   }
 
   /* ---------------- food ---------------- */
@@ -258,26 +231,21 @@
     const k = P.dayKey();
     const T = P.food && P.food.targets ? P.food.targets(k) : null;
     const t = P.food && P.food.totals ? P.food.totals(k) : { kcal: 0, p: 0, n: 0 };
-    if (!T) { setH(el, '<p class="td-nm2">Set your body, activity and goal in Food to see what\'s left today.</p><a class="nb td-link" href="#/food">Open Food</a>'); return; }
-    const kl = Math.round(T.kcal - t.kcal), pl = Math.round(T.prot - t.p);
-    const cell = (v, unit, what) => '<div class="td-fc' + (v < 0 ? ' over' : '') + '"><b>' + Math.abs(v) + '<small> ' + unit + '</small></b><span>' + (v < 0 ? what + ' over' : what + ' left') + '</span></div>';
-    setH(el, '<div class="td-fg">' + cell(kl, 'kcal', 'calories') + cell(pl, 'g', 'protein') + '</div>' +
-      '<p class="td-nm2">' + Math.round(t.kcal) + ' of ' + T.kcal + ' kcal and ' + Math.round(t.p) + ' of ' + T.prot + ' g protein logged' + (T.drinking ? ' · drinking day' : '') + '.</p>' +
-      '<a class="nb td-link" href="#/food">Log food</a>');
+    if (!T) { setH(el, '<a class="nb" href="#/food">Set your targets</a>'); return; }
+    const g = (n) => Math.abs(Math.round(n)).toLocaleString('en-GB');
+    const cell = (v, of, unit) => '<div class="td-fc' + (Math.round(v) < 0 ? ' over' : '') + '"><b>' + g(v) + '</b><span>' + unit + (Math.round(v) < 0 ? ' over' : ' left') + ' <small>of ' + g(of) + '</small></span></div>';
+    setH(el, '<div class="td-fg">' + cell(T.kcal - t.kcal, T.kcal, 'kcal') + cell(T.prot - t.p, T.prot, 'g protein') + '</div><a class="nb" href="#/food">Log food</a>');
   }
 
-  /* ---------------- bodyweight and waist ---------------- */
-  let bwTimer = null, waistTimer = null;
+  /* ---------------- bodyweight ---------------- */
+  let bwTimer = null;
   function renderBw() {
     const k = P.dayKey();
     const d = dayFile(k);
     if (!focused('td-bw') && !bwTimer) { const v = d ? parseNum(d.bw) : NaN; $('td-bw').value = v > 0 ? String(v) : ''; }
-    if (!focused('td-waist') && !waistTimer) { const v = d ? parseNum(d.waist) : NaN; $('td-waist').value = v > 0 ? String(v) : ''; }
     const vals = [];
     for (let i = 0; i < 7; i++) { const f = dayFile(shift(k, -i)); const v = f ? parseNum(f.bw) : NaN; if (v > 0) vals.push(v); }
-    setH($('td-bwavg'), vals.length >= 3
-      ? '<b>' + fmt1(vals.reduce((a, x) => a + x, 0) / vals.length) + ' kg</b><span>7-day average, ' + vals.length + ' weigh-ins</span>'
-      : '<span>The 7-day average shows from 3 weigh-ins' + (vals.length ? ' (' + vals.length + ' so far)' : '') + '.</span>');
+    setH($('td-bwavg'), '<b>' + (vals.length >= 3 ? fmt1(vals.reduce((a, x) => a + x, 0) / vals.length) + ' kg' : '–') + '</b><span>7-day average</span>');
   }
   function saveBw() {
     clearTimeout(bwTimer); bwTimer = null;
@@ -294,23 +262,6 @@
     }, 'bw ' + k).then((ok) => { if (ok) st.textContent = 'Saved on phone'; });
     renderBw();
   }
-  /* the waist, written exactly like bw: re-read the file, change only `waist`, clearing removes the key */
-  function saveWaist() {
-    clearTimeout(waistTimer); waistTimer = null;
-    const k = P.dayKey();
-    const raw = $('td-waist').value.trim();
-    const v = raw === '' ? null : parseNum(raw);
-    const st = $('td-was');
-    if (raw !== '' && !(v >= 40 && v <= 250)) { st.textContent = 'Waist in cm, e.g. 84.5.'; return; }
-    st.textContent = '';
-    putDay(k, (d) => {
-      if (v === null) { if (!('waist' in d)) return false; delete d.waist; return; }
-      if (d.waist === v) return false;
-      d.waist = v;
-    }, 'waist ' + k).then((ok) => { if (ok) st.textContent = 'Waist saved on phone'; });
-    renderBw();
-  }
-
   /* ---------------- mount ---------------- */
   function render() {
     if (!root) return;
@@ -323,28 +274,21 @@
   function mount(el) {
     root = el;
     el.innerHTML =
-      '<div class="band top td-top"><div class="in" id="td-next"><h2>Loading the program…</h2></div></div>' +
-      '<div class="band td-body"><div class="in td-in">' +
-      '<p class="td-short" id="td-short" role="status" hidden></p>' +
-      '<section class="td-card"><h3>Last night</h3>' +
-      '<div class="td-sl"><label class="f">Hours slept<input id="td-h" type="number" inputmode="decimal" step="0.5" min="0" max="24" placeholder="e.g. 6.5"></label>' +
+      '<div class="page">' +
+      '<section class="card td-next" id="td-next"><h2>Loading the program…</h2></section>' +
+      '<p class="shortday" id="td-short" role="status" hidden>Short day: the red lifts only, RIR 3.</p>' +
+      '<section class="card"><div class="card-h"><h3>Last night</h3><span class="mut" id="td-watch" hidden>Watch</span>' +
+      '<a class="qb" id="td-getw" href="' + P.esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>' +
+      '<div class="td-sl"><label class="f">Hours slept<input id="td-h" type="number" inputmode="decimal" step="0.5" min="0" max="24"></label>' +
       '<div class="f"><span id="td-wl">Times woken</span><div class="td-step" role="group" aria-labelledby="td-wl"><button type="button" id="td-wm" aria-label="One fewer">−</button><output id="td-w" aria-live="polite">0</output><button type="button" id="td-wp" aria-label="One more">+</button></div></div></div>' +
-      '<p class="td-watch" id="td-watch" hidden></p>' +
-      '<p class="ss td-st" id="td-sls" role="status"></p>' +
-      '<p class="td-hint">Under 5 hours, or woken 3 or more times, makes today a short day.</p>' +
-      '<div class="td-wrow"><a class="nb td-link" id="td-getw" href="' + P.esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a><span class="td-wlast" id="td-wlast"></span></div></section>' +
-      '<section class="td-card" id="td-morn" hidden><div class="td-mh"><h3 id="td-mt">Morning</h3><span class="td-mc" id="td-mcount"></span></div>' +
-      '<p class="sub td-msub" id="td-msub"></p>' +
-      '<button type="button" class="td-rough" id="td-rough" aria-pressed="false">Rough morning</button>' +
-      '<p class="td-roughnote" id="td-roughnote" hidden></p>' +
-      '<ol class="td-ml" id="td-ml"></ol>' +
-      '<p class="td-pinch" id="td-pinch"></p></section>' +
-      '<section class="td-card"><h3>Food today</h3><div id="td-food"></div></section>' +
-      '<section class="td-card"><h3>Bodyweight</h3><div class="td-bwr"><label class="f">This morning (kg)<input id="td-bw" type="text" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="optional"></label><p class="td-bwavg" id="td-bwavg"></p>' +
-      '<label class="f">Waist (cm)<input id="td-waist" type="text" inputmode="decimal" maxlength="6" autocomplete="off" placeholder="optional"></label></div>' +
-      '<p class="ss td-st" id="td-bws" role="status"></p><p class="ss td-st" id="td-was" role="status"></p>' +
-      '<p class="td-hint">Waist: once a week, same morning before food: tape level halfway between your lowest rib and the top of your hip bone, snug but not squeezing, after a normal breath out. Measure twice and enter the average.</p></section>' +
-      '</div></div>';
+      '<p class="ss td-st" id="td-sls" role="status"></p></section>' +
+      '<section class="card" id="td-morn" hidden><div class="card-h"><h3>Morning</h3><span class="mut" id="td-mcount"></span>' +
+      '<button type="button" class="qb" id="td-rough" aria-pressed="false">Short version</button></div>' +
+      '<ol class="td-ml" id="td-ml"></ol></section>' +
+      '<section class="card"><div class="card-h"><h3>Food today</h3></div><div id="td-food"></div></section>' +
+      '<section class="card"><div class="card-h"><h3>Bodyweight</h3></div><div class="td-bwr"><label class="f">Today, kg<input id="td-bw" type="text" inputmode="decimal" maxlength="6" autocomplete="off"></label><p class="td-bwavg" id="td-bwavg"></p></div>' +
+      '<p class="ss td-st" id="td-bws" role="status"></p></section>' +
+      '</div>';
 
     $('td-h').addEventListener('input', () => { clearTimeout(sleepTimer); sleepTimer = setTimeout(saveSleep, 700); $('td-sls').textContent = '…'; });
     $('td-h').addEventListener('change', saveSleep);
@@ -352,12 +296,12 @@
     $('td-wp').addEventListener('click', () => { if (wakes < 20) { wakes++; $('td-w').textContent = String(wakes); $('td-wm').disabled = false; saveSleep(); } });
     $('td-bw').addEventListener('input', () => { clearTimeout(bwTimer); bwTimer = setTimeout(saveBw, 1000); $('td-bws').textContent = '…'; });
     $('td-bw').addEventListener('change', saveBw);
-    $('td-waist').addEventListener('input', () => { clearTimeout(waistTimer); waistTimer = setTimeout(saveWaist, 1000); $('td-was').textContent = '…'; });
-    $('td-waist').addEventListener('change', saveWaist);
     $('td-rough').addEventListener('click', () => { rough = !rough; roughDay = P.dayKey(); renderMorning(); });
     $('td-ml').addEventListener('click', (e) => {
       const t = e.target.closest('.td-tm');
       if (t) { const i = +t.dataset.i; if (tm.i === i) { stopTimer(); const c = $('td-cue-' + i); if (c) c.textContent = ''; } else startTimer(i); return; }
+      const q = e.target.closest('.td-info'), b = P.program.block, m = q && b && b.morning[+q.dataset.i];
+      if (m) { P.sheet('<p class="td-how">' + esc(m.how) + '</p>', { title: m.name }); return; }
       const c = e.target.closest('.td-chk');
       if (c) toggleMorning(+c.dataset.i);
     });
@@ -371,13 +315,13 @@
     P.program.onChange(later);
     P.store.ready.then(later);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); else if (tm.i >= 0) lockOff(); });
-    window.addEventListener('pagehide', () => { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); if (waistTimer) saveWaist(); });
+    window.addEventListener('pagehide', () => { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); });
   }
 
   P.tab('today', {
     title: 'Today',
     mount: mount,
     show() { render(); },
-    hide() { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); if (waistTimer) saveWaist(); },
+    hide() { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); },
   });
 })();

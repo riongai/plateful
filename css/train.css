@@ -1,21 +1,75 @@
-/* Train: only what the app adds to the page's session sheet (the page's own CSS is in base.css). */
-.trtop .bars{margin-top:0;padding-bottom:34px}
-.exn{display:inline;font:inherit;color:inherit;background:none;border:0;padding:8px 0;margin:-8px 0;text-align:left;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.exn strong{text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--ink) 25%,transparent);text-underline-offset:3px;text-decoration-thickness:1px}
-.exn:focus-visible{outline:3px solid var(--red);outline-offset:2px;border-radius:3px}
-.shortday{margin:0 0 16px;padding:12px 14px;border-radius:8px;border-left:4px solid var(--red);background:color-mix(in srgb,var(--red) 10%,transparent);font-size:15px}
-.shortday b{color:var(--red);font-weight:600}
-#rows tr.dim{opacity:.5}
-#rows tr.dim:focus-within{opacity:1}
-.last .hsrc{color:var(--mut)}
-.done:disabled{opacity:.45;cursor:default}
-/* rest timer: a slim bar above the tab bar */
-.rest{position:fixed;left:0;right:0;bottom:calc(var(--tabh) + var(--safe-b));z-index:29;display:flex;align-items:center;gap:10px;min-height:var(--resth);padding:4px max(12px,env(safe-area-inset-right,0px)) 4px max(16px,env(safe-area-inset-left,0px));background:var(--band);color:#f1f1ec;border-top:2px solid var(--red)}
-.rest-l{font-size:13px;color:#a9a9a3}
-.rest-t{font:700 26px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums;min-width:2.6em}
-.rest-n{flex:1;font-size:13px;color:#c9c9c3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.rest button{flex:none;font:600 14px/1 Barlow,sans-serif;min-height:44px;min-width:44px;padding:6px 10px;border:0;border-radius:8px;background:#2a2a29;color:#f1f1ec;cursor:pointer}
-.rest button:focus-visible{outline:3px solid var(--red);outline-offset:2px}
-.rest.over{background:var(--red);border-top-color:var(--red)}
-.rest.over .rest-l,.rest.over .rest-n{color:#fff}
-.rest.over button{background:rgba(0,0,0,.25)}
+/* Train: week and session pickers, one card per exercise, the rest bar. Shared parts are in base.css. */
+.tr{padding-top:4px}
+.tr .seg+.sess{margin-top:-10px}
+.sess{display:flex;gap:4px}
+.sess.many{overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+.sess.many::-webkit-scrollbar{display:none}
+.ses{flex:1 1 0;min-height:46px;padding:4px 1px;border:0;border-radius:9px;background:var(--panel);color:var(--ink);font:500 12px/1.2 Barlow,sans-serif;cursor:pointer}
+.sess.many .ses{flex:0 0 58px}
+.ses b{display:block;font:700 15px/1.15 "Barlow Condensed",sans-serif;white-space:nowrap}
+.ses span{display:flex;align-items:center;justify-content:center;gap:4px;color:var(--mut)}
+.ses[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.ses[aria-pressed=true] span{color:inherit;opacity:.8}
+.ses i{flex:none}
+.ses .nx{width:6px;height:6px;border-radius:50%;background:var(--red)}
+.ses .ok{width:8px;height:5px;margin-top:-3px;border-left:2px solid;border-bottom:2px solid;transform:rotate(-45deg)}
+.tr-h{margin-top:4px}
+#nstat:empty{display:none}
+/* warm-up: folded to one quiet line */
+.tr-warm{margin-block:-10px;font-size:15px}
+.tr-warm summary{display:inline-flex;align-items:center;gap:8px;min-height:44px;color:var(--mut);font-weight:500;cursor:pointer;list-style:none}
+.tr-warm summary::-webkit-details-marker{display:none}
+.tr-warm summary::after{content:"";width:6px;height:6px;margin-top:-3px;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}
+.tr-warm[open] summary::after{margin-top:3px;transform:rotate(-135deg)}
+.tr-warm p{padding-bottom:14px}
+
+/* ---------- an exercise ---------- */
+#rows{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
+.ex{background:var(--panel);border-radius:12px;padding:4px 14px}
+.ex.dim{opacity:.5}
+.ex.dim:focus-within{opacity:1}
+.ex-h{display:flex;align-items:center;gap:8px}
+.exn{flex:1 1 auto;display:flex;align-items:baseline;gap:8px;min-height:44px;padding:11px 0 6px;border:0;border-radius:6px;background:none;color:inherit;font:inherit;line-height:1.25;text-align:left;cursor:pointer}
+.exn strong{font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.no{flex:none;font:700 17px/1 "Barlow Condensed",sans-serif;color:var(--mut)}
+.ex.short .no{color:var(--red)}
+.vs{flex:none;position:relative;align-self:flex-start;display:grid;place-items:center end;height:44px;min-width:52px;overflow:hidden;border-radius:8px;color:var(--mut);font-size:14px}
+.vsel{position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;opacity:0;font-size:16px;cursor:pointer;-webkit-appearance:none;appearance:none}
+.vsel:focus-visible+span{outline:3px solid var(--red);outline-offset:3px;border-radius:3px}
+.vsel:disabled{cursor:default}
+.vsel:disabled+span{opacity:.45}
+.xl{margin-bottom:8px}
+.ex-i{color:var(--mut);font-size:14px;line-height:1.35}
+.ex-i span{white-space:nowrap}
+.t4{margin-top:4px;font-size:14px;font-weight:600}
+.figs{display:grid;grid-template-columns:minmax(7.4em,auto) minmax(0,1fr);gap:4px 16px;margin-top:10px}
+.fl{display:block;color:var(--mut);font-size:12px;line-height:1.3}
+.fv{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 6px}
+.fv b{font:700 26px/1.1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.fv b.tx{font-size:20px;line-height:1.3}
+.fv small{font-size:14px;font-weight:600;color:var(--mut)}
+.fw{display:block;font-size:15px;line-height:1.3;margin-top:3px;font-variant-numeric:tabular-nums}
+.nt{margin:0 0 10px}
+.pn{margin-top:4px}
+.pn,.nt{color:var(--mut);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.set{display:grid;grid-template-columns:.8em minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:5px;font-size:13px;color:var(--mut)}
+.set input{font:600 17px/1.2 Barlow,sans-serif;min-height:44px;width:100%;padding:8px 2px;text-align:center;border:1px solid var(--field);border-radius:8px;background:var(--bg);color:var(--ink);font-variant-numeric:tabular-nums}
+.set input::placeholder{color:color-mix(in srgb,var(--ink) 38%,transparent);font-weight:500}
+.set input:disabled{opacity:.55}
+.lgf{display:flex;align-items:center;gap:8px;margin-top:2px}
+.lgf .nb{flex:none;margin-left:-8px;padding:0 8px;border:0;color:var(--mut);font-size:14px}
+.lgf .ss{flex:1 1 auto;line-height:1.3}
+.us{flex:none;grid-auto-columns:44px}
+.nf{margin:2px 0 10px}
+
+/* ---------- rest bar: in the flow, above the tab bar ---------- */
+.rest{display:flex;align-items:center;gap:8px;min-height:var(--resth);padding:4px max(8px,var(--safe-r)) 4px max(16px,var(--safe-l));background:light-dark(#262625,#262625);color:#f1f1ec}
+.rest-t{flex:none;min-width:2.5em;font:700 26px/1 "Barlow Condensed",sans-serif;font-variant-numeric:tabular-nums}
+.rest button{min-height:44px;border:0;border-radius:8px;background:none;color:inherit;font:600 14px/1.25 Barlow,sans-serif;cursor:pointer}
+.rest-n{flex:1 1 0;padding:0;text-align:left}
+.rest-n span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rest-n span+span{font-weight:500;opacity:.8}
+.rest-n span+span::first-letter{text-transform:uppercase}
+.rest-add,.rest-x{flex:none;min-width:44px;padding:0 6px}
+.rest.over{background:#cf2a1d;color:#fff}
