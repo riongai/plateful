@@ -47,7 +47,7 @@ health details or notes. All of that lives in the private data repo (`riongai/pl
 | `js/program.js` | data | Current block, week, queue, short day |
 | `js/history.js` | data | Every logged set across blocks and the old log, normalised |
 | `js/health.js` | data | Apple Watch data from the "Plateful health" shortcut (`P.health`, below) |
-| `help/watch-shortcut.html` | Settings | The picture guide to the ready-made shortcut: a standalone page (own CSS), opened in the same tab by Settings → Watch data → Setup steps; its "Back to Plateful" links go to `./../#/today`. Precached |
+| `help/watch-shortcut.html` | Settings | The picture guide to the ready-made shortcut: a page of its own (own CSS), shown in a frame in a sheet by Settings → Watch data → Setup steps (`openGuide`), in the app's theme. Its "Back to Plateful" links (`./../#/today`) show only when it is opened directly. Precached |
 | `help/watch-shortcut.md` | Settings | The by-hand fallback recipe, shown in a sheet by Settings → Watch data → "Build it by hand" (fetched, precached) |
 | `js/train.js` | Train | The session sheet: the plan page's log logic, recommended weights, the rest timer |
 | `js/library.js` | Library | Exercise sheet (Train and Today's morning items), name → entry lookup, the names list |
@@ -122,6 +122,20 @@ keeps a mirror in IndexedDB (database `plateful`, or `plateful-test` in tests) w
 | `P.store.isSaved(path)` / `P.store.onSaved(fn)` | False while that path's latest content is only in memory because IndexedDB refused it; `fn(path)` when such a path finally reaches the phone. Unsaved paths are retried every 3 s, on the next put and on flush; a closed or broken connection (`onclose`, `onversionchange`, `InvalidStateError`, `UnknownError`) is reopened. A refused file is still pushed as usual |
 | `P.store.pull()`, `.sync()`, `.reconnect()` | Pull now; push then pull (Settings "Sync now"); pick the driver again after Settings change |
 
+- **Every write is committed explicitly** (`t.commit()` in `store.js` `tx`, where the browser has it): a page that is
+  closing is torn down before a transaction commits by itself, and the write is lost with it. In WebKit a page left in
+  the back/forward cache with an uncommitted write also blocks the database, so the app stays on "Opening…". So each
+  transaction makes its one request inside `fn`; nothing may be queued on it later. Only `oncomplete` counts as saved.
+  A failed request is reported with its own error: `t.error` is still null in `t.onerror`, and a null error once let the
+  chip say "Synced" after a failed write.
+- **A commit is not a guarantee.** WebKit (iPhones) doesn't finish a write that only starts in `pagehide`. The saves that
+  count there are the one on `visibilitychange` hidden and the one soon after typing. So anything typed and not yet
+  saved is saved on both hidden and `pagehide` (Train and Today; Train doesn't wait for a row's earlier save then), and
+  Train saves sets and notes 300 ms after the last key (`SAVE_WAIT`; a typed-in exercise name after 900 ms, so half a name
+  isn't saved as a lift). The 4 s push wait is separate: it is still one push, not one per save.
+- **The app never leaves its page: never add a same-tab link out** (`target="_blank"`, or a sheet as Setup steps does).
+  Coming back would restore a frozen copy with old data and, in WebKit, emptied fields. The net for that: `pageshow` with
+  `persisted` (`core.js`) calls `P.store.retire()`, which stops every write and push, and reloads. A set only that copy held is lost.
 - **Writable paths only:** `log/` (not `log/old/`), `days/`, `foods/`, `library/custom.json`, `profile.json`, `settings.json`,
   `program/proposals/*.review.json`. Anything else is read-only in the app (`put` throws). The Coach publishes
   `program/`, `cards/` and `reviews/` from Training.

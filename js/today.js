@@ -316,8 +316,10 @@
     P.store.on('profile.json', () => { if (P.currentTab() === 'today') renderFood(); });
     P.program.onChange(later);
     P.store.ready.then(later);
-    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); else if (tm.i >= 0) lockOff(); });
-    window.addEventListener('pagehide', () => { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); });
+    /* on hidden too: a phone closes the app from the background without a pagehide, or before a save made there lands */
+    const away = () => { if (sleepTimer) saveSleep(); if (bwTimer) saveBw(); };
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') later(); else { away(); if (tm.i >= 0) lockOff(); } });
+    window.addEventListener('pagehide', away);
   }
 
   P.tab('today', {

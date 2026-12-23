@@ -72,6 +72,7 @@
       if (P.store) P.store.reconnect();
     });
     q('w-get').addEventListener('click', () => { if (P.health) P.health.requested(); });
+    q('w-guide').addEventListener('click', openGuide);
     q('w-help').addEventListener('click', openHelp);
     box.querySelector('.set-theme').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-t]'); if (!b) return;
@@ -88,11 +89,30 @@
     const n = P.health ? P.health.nights().length : 0;
     const when = last ? last.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + P.hhmm(last.getTime()) : '';
     return '<p class="set-st" id="w-st">' + (last ? 'Newest ' + esc(when) + ' · ' + n + (n === 1 ? ' night' : ' nights') : 'No watch data yet.') + '</p>' +
-      '<div class="btns"><a class="nb" id="w-guide" href="help/watch-shortcut.html">Setup steps</a><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>' +
+      '<div class="btns"><button type="button" class="nb" id="w-guide">Setup steps</button><a class="nb" id="w-get" href="' + esc(P.health ? P.health.SHORTCUT_URL : '#') + '">Get watch data</a></div>' +
       '<button type="button" class="qb" id="w-help">Build it by hand</button>';
   }
-  /* Setup steps is the picture guide help/watch-shortcut.html, a page of its own (its "Back to Plateful" link returns
-     to Today). The by-hand recipe, help/watch-shortcut.md, opens here in a sheet (both precached by the service worker) */
+  /* Setup steps: the picture guide, a page of its own, shown in a frame so the app never leaves its page. Fetched first:
+     without it (no signal and not cached) the service worker would answer the frame with the app itself */
+  const GUIDE = 'help/watch-shortcut.html';
+  async function openGuide() {
+    const box = document.createElement('div');
+    box.className = 'set-guide';
+    box.innerHTML = '<p class="mut">Loading…</p>';
+    P.sheet(box, { title: 'Setup steps' });
+    box.closest('.sheet').classList.add('tall');
+    try {
+      const r = await fetch(GUIDE);
+      if (!r.ok) throw new Error('guide ' + r.status);
+      const f = document.createElement('iframe');
+      f.title = 'Setup steps';
+      f.src = GUIDE;
+      box.replaceChildren(f);
+    } catch (e) {
+      box.innerHTML = '<p class="mut">Couldn\'t load the steps. Try again with signal.</p>';
+    }
+  }
+  /* the by-hand recipe, help/watch-shortcut.md (both are precached by the service worker) */
   let helpText = null;
   async function openHelp() {
     const box = document.createElement('div');

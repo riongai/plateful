@@ -65,16 +65,26 @@
   .tabs { display: flex; justify-content: space-around; border-top: 0.5px solid var(--sep); padding: 7px 0 2px; margin-top: 12px; font-size: 11px; color: light-dark(#8e8e93, #8e8e93); }
   .tabs .on { color: var(--blue); font-weight: 600; }
   .cap { text-align: center; font-size: 13px; color: var(--mut); margin-top: 6px; }
-  .pl { background: #f6f5f2; color: #151515; }
+  .pl { background: var(--bg); color: var(--ink); }
   .pl .band { background: #141414; color: #f0efeb; margin: -6px -10px 8px; padding: 8px 10px; font-weight: 700; }
-  .pl .card { background: #fff; border: 1px solid #dedbd4; border-radius: 8px; padding: 8px; }
-  .pl .lnk { color: #c8102e; font-weight: 600; }
-  @media (prefers-color-scheme: dark) { .pl { background: #121212; color: #f0efeb; } .pl .card { background: #1c1c1c; border-color: #2e2e2e; } .pl .lnk { color: #ff4d5e; } }
+  .pl .card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .pl .lnk { color: var(--red); font-weight: 600; }
+  /* framed: inside the app's Setup steps sheet */
+  .framed .back { display: none; }
+  .framed header { padding-top: 14px; }
+  .framed main { padding-bottom: 40px; }
 </style>
+<script>
+  /* In the app's sheet: the app's theme, and no "Back to Plateful" (it would load a second copy of the app in the frame) */
+  if (window.top !== window) {
+    document.documentElement.className = 'framed';
+    try { document.documentElement.style.colorScheme = window.parent.getComputedStyle(window.parent.document.documentElement).colorScheme; } catch (e) {}
+  }
+</script>
 </head>
 <body>
 <header>
-  <a href="./../#/today">‹ Back to Plateful</a>
+  <a class="back" href="./../#/today">‹ Back to Plateful</a>
   <h1>Watch data: set up the shortcut</h1>
   <p>About 5 minutes, once. The drawings show roughly what you'll see; your screens may differ a little.</p>
 </header>
@@ -267,7 +277,7 @@
         them, so running it often never double-counts.</li>
     </ul>
   </div>
-  <p><a href="./../#/today">‹ Back to Plateful</a></p>
+  <p class="back"><a href="./../#/today">‹ Back to Plateful</a></p>
 </main>
 </body>
 </html>

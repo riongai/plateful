@@ -312,23 +312,29 @@
     while (sets.length && !sets[sets.length - 1].kg && !sets[sets.length - 1].r) sets.pop();
     pend[k] = { sets: sets, text: $('t-' + k).value.trim(), v: tr.dataset.v, name: tr.dataset.v === 'x' && xn ? xn.value.trim() : '', u: tr.dataset.u, b: B ? B.id : undefined };
   }
+  /* the wait after the last key before a set or a note is saved. Short, because WebKit (iPhones) doesn't finish a save that
+     only starts when the page closes; the store's own 4 s wait still makes it one push. A typed-in name waits 900 */
+  const SAVE_WAIT = 300;
   function schedule(k, ms) { clearTimeout(tm[k]); tm[k] = setTimeout(() => flush(k), ms); }
   const norm = (x) => { const s = setsOf(x), v = vOf(x); return JSON.stringify({ s: s.map((z) => [z.kg, z.r]), t: str(x && x.text), v: v, nm: v === 'x' ? str(x.name).trim() : '', u: s.length ? uOf(x) : '' }); };
-  function flush(k) {
+  /* now: the page is going away, so don't wait for this row's save that is still out: the newest one is written behind it */
+  function flush(k, now) {
     clearTimeout(tm[k]); delete tm[k];
     const d = pend[k]; if (!d || !db || ro || !loaded) return;
-    if (busy[k]) { again[k] = true; return; }
+    if (busy[k] && !now) { again[k] = true; return; }
     const c = notes[k], m = meta[k], iv = inheritedV(m);
     const empty = !d.sets.length && !d.text && d.v === iv.v && (d.v !== 'x' || d.name === iv.name.trim());
     /* App: the shortcut only holds if that file is really on the phone. If IndexedDB refused it, the mirror (and so
-       notes[k]) already shows what was typed, but nothing is saved: write it again. */
+       notes[k]) already shows what was typed, but nothing is saved: write it again.
+       Nor does it hold while a save is out: notes[k] can still be from before it. */
     const onPhone = !db.isSaved || db.isSaved(k, d.b);
-    if (onPhone && (c ? norm(c) === norm(d) : empty)) { const was = failed[k]; delete pend[k]; delete failed[k]; setStat(k, c ? 'Saved on phone' : was ? 'Cleared' : ''); return; }
-    busy[k] = true; if (!failed[k]) setStat(k, 'Saving…');
+    if (!busy[k] && onPhone && (c ? norm(c) === norm(d) : empty)) { const was = failed[k]; delete pend[k]; delete failed[k]; setStat(k, c ? 'Saved on phone' : was ? 'Cleared' : ''); return; }
+    const mine = busy[k] = {}; again[k] = false; if (!failed[k]) setStat(k, 'Saving…');
     const x = eff(exOf(m), d.v, d.name), ref = db.doc('notes/' + k, d.b);
     (empty ? ref.delete() : ref.set({ wk: m.wk, sid: m.sid, n: m.n, name: d.v === 'x' ? d.name : x.name, v: d.v, alt: d.v !== 'main', u: d.u, sets: d.sets, text: d.text, at: Date.now() }))
-      .then(() => { busy[k] = false; tries[k] = 0; delete failed[k]; if (pend[k] === d) delete pend[k]; setStat(k, empty ? 'Cleared' : 'Saved on phone'); if (again[k]) { again[k] = false; flush(k); } })
+      .then(() => { if (busy[k] !== mine) return; busy[k] = false; tries[k] = 0; delete failed[k]; if (pend[k] === d) delete pend[k]; setStat(k, empty ? 'Cleared' : 'Saved on phone'); if (again[k]) { again[k] = false; flush(k); } })
       .catch((e) => {
+        if (busy[k] !== mine) return; // a newer save of this row is out: that one reports
         busy[k] = false; const code = e && e.code; failed[k] = { b: d.b, clear: empty };
         if (code === 'invalid_argument') { ro = true; setStat(k, 'Read-only: only the page owner can log.'); refresh(); return; }
         if (code === 'quota_exceeded') { setStat(k, 'This phone\'s storage is full. What you typed is still here.'); return; }
@@ -338,7 +344,7 @@
         setStat(k, 'Couldn\'t save, retrying…'); setTimeout(() => flush(k), 1200 + Math.random() * 1200);
       });
   }
-  function flushAll() { Object.keys(tm).forEach(flush); }
+  function flushAll() { Object.keys(tm).forEach((k) => flush(k)); }
   /* rows whose save the phone refused keep saying so until the store gets that file onto the phone */
   const failed = {};
   function savedAgain() {
@@ -650,13 +656,13 @@
       if (t.classList.contains('vsel')) return; // the swap list saves on change
       delete t.dataset.auto;
       if (t.dataset.f === 'kg') { let j = +t.dataset.i + 1, el2; while ((el2 = document.getElementById('k-' + k + '-' + j))) { if (el2.value === '' || el2.dataset.auto === '1') { el2.value = t.value; el2.dataset.auto = '1'; } j++; } }
-      capture(k); setStat(k, '…'); schedule(k, 900);
+      capture(k); setStat(k, '…'); schedule(k, SAVE_WAIT);
       if (t.dataset.f === 'r' && t.value.trim() && emptyAt === t) { emptyAt = null; restFrom(k, +t.dataset.i); } else restNext();
     });
     $('rows').addEventListener('focusout', (e) => { const tr = e.target.closest('.ex'); if (tr && tm[tr.dataset.k]) flush(tr.dataset.k); });
     $('rows').addEventListener('focusin', (e) => { const t = e.target; emptyAt = t.dataset.f === 'r' && !t.value.trim() ? t : null; if (t.classList.contains('xn')) libNames(); });
 
-    const away = () => { flushAll(); P.store.flush(); };
+    const away = () => { new Set(Object.keys(tm).concat(Object.keys(again).filter((k) => again[k]))).forEach((k) => flush(k, true)); P.store.flush(); };
     window.addEventListener('pagehide', away);
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') away(); });
 

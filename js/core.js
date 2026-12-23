@@ -262,6 +262,17 @@
     c.title = s.error || '';
   }
 
+  /* ---- a frozen copy of this page came back (back/forward cache) ----
+     Nothing in the app leads out of its page, so this is only a net. The copy's data is old, and WebKit empties its
+     autocomplete="off" fields just after this event, which the next tap would save over logged sets. So it takes no
+     more taps, saves nothing, and loads again. Capture phase, registered before boot: ahead of everything else here. */
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    document.documentElement.inert = true;
+    if (P.store) P.store.retire();
+    location.reload();
+  }, true);
+
   /* ---- boot ---- */
   function boot() {
     if (P.store) {

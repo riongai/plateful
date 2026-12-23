@@ -85,15 +85,24 @@
     }
     return reopening;
   }
+  /* a frozen copy of this page came back (core.js, pageshow): it is about to reload, and writes and pushes nothing more */
+  let stale = false;
+  const checkStale = () => { if (stale) throw new Error('this page is out of date'); };
   async function tx(storeName, fn) {
+    checkStale();
     if (!idb) await reopen();
+    checkStale();
     return new Promise((res, rej) => {
-      const fail = (e) => { if (e && DEAD.includes(e.name)) { try { idb && idb.close(); } catch (x) {} idb = null; } rej(e); };
+      const d = idb; // a late failure on a dead connection must not close the one opened since
+      const fail = (e) => { if (e && DEAD.includes(e.name)) { try { d && d.close(); } catch (x) {} if (idb === d) idb = null; } rej(e); };
       let t;
-      try { t = idb.transaction(storeName, 'readwrite'); fn(t.objectStore(storeName)); } catch (e) { fail(e); try { t && t.abort(); } catch (x) {} return; }
+      try { t = d.transaction(storeName, 'readwrite'); fn(t.objectStore(storeName)); } catch (e) { fail(e); try { t && t.abort(); } catch (x) {} return; }
       t.oncomplete = () => res();
-      t.onerror = () => fail(t.error);
+      t.onerror = (ev) => fail(t.error || (ev.target && ev.target.error) || new Error('IndexedDB write failed')); // t.error is still null here: the request has it
       t.onabort = () => fail(t.error || new Error('IndexedDB write aborted'));
+      /* commit now: a closing page is torn down before the transaction would commit by itself, and the write is lost.
+         Only oncomplete means saved. If commit() is missing or throws, the transaction still commits by itself. */
+      try { if (typeof t.commit === 'function') t.commit(); } catch (x) {}
     });
   }
   function rec2db(r) { return { path: r.path, data: r.data, sha: r.sha || null, base: r.base === undefined ? null : r.base, dirty: !!r.dirty, del: !!r.del, msg: r.msg || '' }; }
@@ -275,6 +284,7 @@
   /* ---------------- push ---------------- */
   async function pushOne(path) {
     for (let attempt = 0; attempt < 3; attempt++) {
+      checkStale();
       const r = mirror.get(path);
       if (!r || !r.dirty) return;
       const myEp = ep[path] || 0;
@@ -314,6 +324,7 @@
   function dirtyPaths() { const a = []; mirror.forEach((r, p) => { if (r.dirty) a.push(p); }); return a; }
 
   async function guarded(fn) {
+    if (stale) return null;
     try {
       const out = await fn();
       pullSettled = true;
@@ -348,6 +359,7 @@
   }
   function write(path, data, msg, del) {
     if (!writable(path)) throw new Error('read-only path in the app: ' + path);
+    if (stale) return Promise.reject(new Error('this page is out of date')); // before the mirror changes
     let r = mirror.get(path);
     if (!r) { r = { path: path, data: null, sha: null, base: null, dirty: false, del: false }; mirror.set(path, r); }
     r.data = del ? null : clone(data);
@@ -467,6 +479,7 @@
     list: list,
     on: on,
     flush: flush,
+    retire: () => { stale = true; },
     pull: () => (driver ? serial(() => guarded(() => pullNow())) : Promise.resolve()),
     sync: syncAll,
     status: status,
